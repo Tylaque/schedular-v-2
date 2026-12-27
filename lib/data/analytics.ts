@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { getAdminUtilization } from "@/lib/data/dashboard";
 import { bookingDateWindow, countRangeSlots } from "@/lib/data/availability";
 import { DEMO_SLUG } from "@/lib/demo";
+import { projectLabel } from "@/lib/data/project-deletion";
 import type { Prisma, ProjectStatus } from "@prisma/client";
 
 export type VolumeGranularity = "week" | "month";
@@ -181,7 +182,7 @@ export async function getAdminUtilizationChart(opts: {
     return result;
   }
 
-  return getAdminUtilization(ownerId);
+  return getAdminUtilization(ownerId, { includeDeleted: true });
 }
 
 /**
@@ -205,7 +206,7 @@ export async function getProjectHealthMetrics(opts: {
 
   const projects = await db.project.findMany({
     where: projectFilter,
-    select: { id: true, name: true, slug: true, status: true },
+    select: { id: true, name: true, slug: true, status: true, deletedAt: true },
     orderBy: { createdAt: "desc" },
   });
   if (projects.length === 0) return [];
@@ -248,7 +249,7 @@ export async function getProjectHealthMetrics(opts: {
 
     return {
       projectId: p.id,
-      projectName: p.name,
+      projectName: projectLabel(p),
       projectSlug: p.slug,
       status: p.status,
       totalSlots,

@@ -40,7 +40,7 @@ export async function countTodaySessions(opts: { ownerId?: string; adminId?: str
     where: {
       status: "confirmed",
       ...(adminId ? { adminId } : {}),
-      ...(ownerId ? { project: { ownerId } } : { project: { slug: { not: DEMO_SLUG } } }),
+      project: { deletedAt: null, ...(ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } }) },
     },
     select: { dateKey: true, project: { select: { timezone: true } } },
   });
@@ -53,7 +53,7 @@ export async function countTodaySessions(opts: { ownerId?: string; adminId?: str
 }
 
 export async function getSuperAdminStats(ownerId?: string) {
-  const projectFilter = ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } };
+  const projectFilter = { deletedAt: null, ...(ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } }) };
   const projects = await db.project.findMany({
     where: projectFilter,
     select: { status: true, timezone: true },
@@ -68,9 +68,7 @@ export async function getSuperAdminStats(ownerId?: string) {
     projectsByStatus[p.status] = (projectsByStatus[p.status] ?? 0) + 1;
   }
 
-  const scopeFilter = ownerId
-    ? { project: { ownerId } }
-    : { project: { slug: { not: DEMO_SLUG } } };
+  const scopeFilter = { project: projectFilter };
 
   const totalParticipants = await db.participant.count({
     where: scopeFilter,
@@ -108,10 +106,14 @@ export async function getSuperAdminStats(ownerId?: string) {
   };
 }
 
-export async function getAdminUtilization(ownerId?: string) {
+export async function getAdminUtilization(ownerId?: string, opts: { includeDeleted?: boolean } = {}) {
+  const projectFilter = {
+    ...(opts.includeDeleted ? {} : { deletedAt: null }),
+    ...(ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } }),
+  };
   // When scoped, only include admins assigned to the owner's projects
   const adminFilter = ownerId
-    ? { projectAssignments: { some: { project: { ownerId } } } }
+    ? { projectAssignments: { some: { project: projectFilter } } }
     : { id: { notIn: DEMO_STAFF_IDS } };
   const admins = await db.admin.findMany({
     where: adminFilter,
@@ -126,7 +128,7 @@ export async function getAdminUtilization(ownerId?: string) {
   }[] = [];
 
   const scopedProjects = await db.project.findMany({
-    where: ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } },
+    where: projectFilter,
     select: { id: true, availabilityPeriodDays: true },
   });
   const slotCountsByProject = await Promise.all(
@@ -135,7 +137,7 @@ export async function getAdminUtilization(ownerId?: string) {
 
   const bookingCounts = await db.booking.groupBy({
     by: ["adminId"],
-    where: { status: "confirmed", ...(ownerId ? { project: { ownerId } } : { project: { slug: { not: DEMO_SLUG } } }) },
+    where: { status: "confirmed", project: projectFilter },
     _count: { id: true },
   });
   const bookingMap = new Map(bookingCounts.map((b) => [b.adminId, b._count.id]));
@@ -169,7 +171,7 @@ export type ProjectProgressItem = {
 };
 
 export async function getProjectProgress(ownerId?: string): Promise<ProjectProgressItem[]> {
-  const projectFilter = ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } };
+  const projectFilter = { deletedAt: null, ...(ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } }) };
   const projects = await db.project.findMany({
     where: projectFilter,
     select: {
@@ -253,6 +255,7 @@ export async function getAdminDashboardData(
   // satisfies the assignment-only case (e.g. a super_admin viewing another
   // admin's dashboard), so that path is unchanged.
   const projectWhere: Prisma.ProjectWhereInput = {
+    deletedAt: null,
     ...(ownerId ? { ownerId } : {}),
     OR: [
       { admins: { some: { adminId } } },
@@ -273,7 +276,7 @@ export async function getAdminDashboardData(
   const myBookings = await db.booking.findMany({
     where: {
       adminId,
-      ...(ownerId ? { project: { ownerId } } : {}),
+      project: { deletedAt: null, ...(ownerId ? { ownerId } : {}) },
       status: { in: ["confirmed", "completed", "cancelled", "rescheduled"] },
     },
     select: {
@@ -362,9 +365,9 @@ export async function getCalendarEvents(filters: CalendarFilters) {
   if (filters.projectId) where.projectId = filters.projectId;
   if (filters.adminId) where.adminId = filters.adminId;
   if (filters.ownerId) {
-    where.project = { ownerId: filters.ownerId };
+    where.project = { ownerId: filters.ownerId, deletedAt: null };
   } else {
-    where.project = { slug: { not: DEMO_SLUG } };
+    where.project = { slug: { not: DEMO_SLUG }, deletedAt: null };
   }
 
   if (filters.participantSearch) {

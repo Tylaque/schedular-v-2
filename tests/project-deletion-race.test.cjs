@@ -1,0 +1,66 @@
+// Needs a full PostgreSQL server: createBooking uses several connections at once.
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { test } = require("node:test");
+process.env.RESEND_API_KEY = "";
+const { db } = require("../lib/db.ts");
+const { createBooking } = require("../lib/data/bookings.ts");
+const { deleteProject, lockLiveProject } = require("../lib/data/project-deletion.ts");
+const { setAdminRangesForDate } = require("../lib/data/availability-ranges.ts");
+
+test("a booking and a deletion at the same moment can never both succeed", async () => {
+  const s = randomUUID().slice(0, 8);
+  const dateKey = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const admin = await db.admin.create({ data: { name: "Race", initials: "RC", email: `race-${s}@example.test`, role: "org_owner", accountType: "organizational" } });
+  const actor = { id: admin.id, label: "Race" };
+  const make = (i) => db.project.create({ data: {
+    slug: `race-${s}-${i}`, name: `Race ${i}`, company: "Tests", description: "", durationMinutes: 30, availabilityPeriodDays: 30,
+    dailyStart: "09:00", dailyEnd: "17:00", includeWeekends: true, minNoticeHours: 0, timezone: "UTC", bookingDeadlineDays: 0,
+    bufferMinutes: 0, maxSessionsPerAdminPerDay: 100, availabilityLockDate: new Date(Date.now() + 90 * 86400000),
+    brandingLogoInitial: "R", brandingPrimaryColor: "#111111", brandingSenderName: "T", status: "active",
+    admins: { create: [{ adminId: admin.id }] },
+  } });
+  try {
+    assert.equal((await setAdminRangesForDate(admin.id, dateKey, [{ startTime: "09:00", endTime: "17:00" }])).ok, true);
+
+    // Deletion starts while a booking is half-made: it must wait, then refuse.
+    const held = await make("held");
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let locked;
+    const isLocked = new Promise((r) => { locked = r; });
+    const booking = db.$transaction(async (tx) => {
+      assert.equal(await lockLiveProject(tx, held.id), true);
+      locked();
+      await gate;
+      await tx.booking.create({ data: { projectId: held.id, adminId: admin.id, participantName: "P", participantEmail: "p@example.test", dateKey, time: "16:30" } });
+    }, { timeout: 10000 });
+    await isLocked;
+    let finished = false;
+    const deletion = deleteProject(held.id, held.name, actor).finally(() => { finished = true; });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(finished, false, "deletion waits for the booking in progress");
+    release();
+    await booking;
+    assert.deepEqual(await deletion, { ok: false, reason: "upcoming_bookings", upcoming: 1 });
+
+    const outcomes = { booked: 0, deleted: 0 };
+    for (let i = 0; i < 8; i++) {
+      const project = await make(i);
+      const time = `${String(9 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`;
+      const [booked, deleted] = await Promise.all([
+        createBooking({ projectId: project.id, dateKey, time, participantName: "P", participantEmail: `p${i}-${s}@example.test` }),
+        new Promise((r) => setTimeout(r, i * 4)).then(() => deleteProject(project.id, project.name, actor)),
+      ]);
+      assert.notEqual(booked.ok, deleted.ok, `exactly one wins: ${JSON.stringify({ booked, deleted })}`);
+      if (booked.ok) { outcomes.booked++; assert.equal(deleted.reason, "upcoming_bookings"); }
+      else { outcomes.deleted++; assert.equal(booked.reason, "project_unavailable"); }
+    }
+    console.log("RAW race outcomes:", JSON.stringify(outcomes));
+  } finally {
+    await db.auditLog.deleteMany({ where: { actorId: admin.id } });
+    await db.project.deleteMany({ where: { slug: { startsWith: `race-${s}` } } });
+    await db.admin.delete({ where: { id: admin.id } });
+    await db.$disconnect();
+  }
+});

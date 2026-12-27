@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getWaitlistEntry } from "@/lib/data/waitlist";
+import ProjectUnavailable from "@/components/ProjectUnavailable";
 import ClaimOffer from "./ClaimOffer";
 import { verifyWaitlistClaimToken } from "@/lib/waitlist-claim-token";
 
@@ -18,6 +19,7 @@ export default async function ClaimPage({
   if (!verified) return notFound();
   const entry = await getWaitlistEntry(entryId);
   if (!entry) return notFound();
+  if (entry.project.deletedAt) return <ProjectUnavailable />;
 
   return <ClaimOffer entry={entry} claimToken={token!} />;
 }

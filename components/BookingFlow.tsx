@@ -22,7 +22,7 @@ type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" };
+  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" };
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -165,6 +165,8 @@ export default function BookingFlow({
         ? "That interviewer is no longer available for this slot — please choose another."
         : bookingState.reason === "max_bookings_reached"
         ? "You've reached the maximum number of bookings for this project."
+        : bookingState.reason === "project_unavailable"
+        ? "This project is no longer available, so it can't be booked."
         : "No interviewer is available for that exact time — please pick another slot."
       : null;
 
@@ -352,9 +354,10 @@ export default function BookingFlow({
                               disabled={!wlName || !wlEmail || wlLoading}
                               onClick={async () => {
                                 setWlLoading(true);
-                                await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDateKey! });
+                                const joined = await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDateKey! });
                                 setWlLoading(false);
-                                setWlSubmitted(true);
+                                if (joined.ok) setWlSubmitted(true);
+                                else setBookingState({ status: "error", reason: joined.reason });
                               }}
                               className="w-full text-sm bg-gray-800 hover:bg-gray-900 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white font-semibold rounded-lg py-2"
                             >

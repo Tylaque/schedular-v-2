@@ -45,7 +45,7 @@ export default function ClaimOffer({
       setState("claimed");
     } else {
       setState("expired");
-      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : "This slot was just taken.");
+      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : "This slot was just taken.");
     }
   };
 

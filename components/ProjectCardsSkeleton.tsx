@@ -43,8 +43,8 @@ export default function ProjectCardsSkeleton({ count = 4 }: { count?: number }) 
             <div
               className="dt-skeleton"
               style={{
-                width: 48,
-                height: 48,
+                width: 56,
+                height: 56,
                 borderRadius: designTokens.radius.icon,
                 flexShrink: 0,
               }}

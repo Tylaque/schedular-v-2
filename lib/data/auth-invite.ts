@@ -13,6 +13,16 @@ export type AzureAccountLinkResult =
   | { ok: true; adminId: string; linkedNow: boolean }
   | { ok: false; reason: "tenant_mismatch" | "invalid_identity" | "uninvited" | "deactivated" | "admin_already_linked" | "identity_linked_to_other_admin" };
 
+// Auth.js passes the raw Microsoft response, which includes fields such as
+// expires_in that Account has no column for. Keep only what can be stored.
+const TOKEN_FIELDS = ["access_token", "refresh_token", "expires_at", "token_type", "scope", "id_token", "session_state"] as const;
+
+function storableTokens(account: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    TOKEN_FIELDS.filter((field) => account[field] != null).map((field) => [field, account[field]])
+  );
+}
+
 /**
  * Validate and, only for an active invited Admin, explicitly attach a first
  * Azure identity. Subsequent lookups use provider + providerAccountId.
@@ -71,7 +81,7 @@ export async function linkAzureAdminAccount(
 
     await tx.account.create({
       data: {
-        ...(input.account as any),
+        ...(storableTokens(input.account) as any),
         provider,
         providerAccountId,
         userId: invitedAdmin.id,
@@ -81,8 +91,23 @@ export async function linkAzureAdminAccount(
     return { ok: true, adminId: invitedAdmin.id, linkedNow: true };
   };
 
+  // Signing in again is how an admin reconnects Microsoft, so replace the stored
+  // tokens. This runs only after every check above has passed, and outside the
+  // transaction so a concurrent sign-in cannot discard it.
+  const saveTokens = async (result: AzureAccountLinkResult): Promise<AzureAccountLinkResult> => {
+    const tokens = storableTokens(input.account);
+    if (!result.ok || result.linkedNow || !tokens.access_token) return result;
+    try {
+      await client.account.update({ where: identityWhere, data: tokens });
+    } catch (error) {
+      // Never block sign-in on this, and never log the tokens themselves.
+      console.error("[auth] Could not save refreshed Microsoft tokens:", (error as { code?: string })?.code ?? "unknown");
+    }
+    return result;
+  };
+
   try {
-    return await client.$transaction(decide, { isolationLevel: "Serializable" });
+    return await saveTokens(await client.$transaction(decide, { isolationLevel: "Serializable" }));
   } catch (error) {
     // Serializable transactions ensure simultaneous identities cannot both
     // become the first link for one Admin. Re-read after a uniqueness or
@@ -102,7 +127,7 @@ export async function linkAzureAdminAccount(
       }) : null;
       return emailOwner && emailOwner.id !== existingAdmin.id
         ? { ok: false, reason: "identity_linked_to_other_admin" }
-        : { ok: true, adminId: existingAdmin.id, linkedNow: false };
+        : saveTokens({ ok: true, adminId: existingAdmin.id, linkedNow: false });
     }
     const invitedAdmin = await client.admin.findFirst({
       where: { email: { equals: email, mode: "insensitive" } },

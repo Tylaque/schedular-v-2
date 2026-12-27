@@ -38,6 +38,7 @@ export async function sendReminders(): Promise<ReminderResult> {
   const bookings = await db.booking.findMany({
     where: {
       status: "confirmed",
+      project: { deletedAt: null },
       dateKey: { gte: today, lte: horizon },
     },
     select: {

@@ -16,7 +16,7 @@ export default async function MyAvailabilityPage() {
 
   // Get the admin's assigned projects with their durations
   const adminProjects = await db.projectAdmin.findMany({
-    where: { adminId: session.user.id },
+    where: { adminId: session.user.id, project: { deletedAt: null } },
     select: {
       project: {
         select: {

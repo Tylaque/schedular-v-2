@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import { getProjectBySlug } from "@/lib/data/projects";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { getSlotAdminMap } from "@/lib/data/bookings";
+import { isProjectDeleted } from "@/lib/data/project-deletion";
+import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +15,7 @@ export default async function BookPage({
 }) {
   const { project: slug } = await params;
   const project = await getProjectBySlug(slug);
-  if (!project) return notFound();
+  if (!project) return (await isProjectDeleted(slug)) ? <ProjectUnavailable /> : notFound();
 
   const availability = await getConsolidatedAvailability(project.id);
 

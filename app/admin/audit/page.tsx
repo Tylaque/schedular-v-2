@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 
 import { listAuditLogs } from "@/lib/data/audit";
 import { listProjects } from "@/lib/data/projects";
+import { projectLabel } from "@/lib/data/project-deletion";
 import type { AuditAction } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +10,8 @@ export const dynamic = "force-dynamic";
 const ACTION_LABEL: Record<string, string> = {
   project_created: "Project Created",
   project_updated: "Project Updated",
+  project_deleted: "Project Deleted",
+  project_restored: "Project Restored",
   admin_availability_submitted: "Availability Submitted",
   booking_created: "Booking Created",
   booking_cancelled: "Booking Cancelled",
@@ -23,6 +26,8 @@ const ACTION_LABEL: Record<string, string> = {
 const ACTION_BADGE: Record<string, string> = {
   project_created: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
   project_updated: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  project_deleted: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
+  project_restored: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
   admin_availability_submitted: "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
   booking_created: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
   booking_cancelled: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
@@ -43,7 +48,7 @@ export default async function AuditPage({
   const session = await auth();
   const role = (session?.user as any)?.role;
   const ownerId = role === "org_owner" ? undefined : session?.user?.id;
-  const projects = await listProjects(ownerId);
+  const projects = await listProjects(ownerId, { includeDeleted: true });
 
   const filters: Parameters<typeof listAuditLogs>[0] = {};
   if (sp.projectId) filters.projectId = sp.projectId;
@@ -79,7 +84,7 @@ export default async function AuditPage({
             >
               <option value="">All projects</option>
               {projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
+                <option key={p.id} value={p.id}>{projectLabel(p)}</option>
               ))}
             </select>
           </div>

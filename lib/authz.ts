@@ -82,12 +82,14 @@ function reject<T>(reason: DenialReason, denied?: Denied<T>): never | T {
   throw new Error(reason === "unauthorized" ? "Unauthorized" : "Forbidden");
 }
 
+// Deleted projects and their bookings count as missing, so every action guarded
+// by these helpers refuses them.
 const authorizationHelpers = createAuthorizationHelpers({
   getSession: async () => await auth() as AuthorizationSession,
   findAdmin: async (id) => db.admin.findUnique({ where: { id }, select: { id: true, role: true, isActive: true } }),
-  findProject: async (id) => db.project.findUnique({ where: { id }, select: { ownerId: true } }),
-  findBooking: async (id) => db.booking.findUnique({
-    where: { id },
+  findProject: async (id) => db.project.findFirst({ where: { id, deletedAt: null }, select: { ownerId: true } }),
+  findBooking: async (id) => db.booking.findFirst({
+    where: { id, project: { deletedAt: null } },
     select: { adminId: true, project: { select: { ownerId: true } } },
   }),
 });

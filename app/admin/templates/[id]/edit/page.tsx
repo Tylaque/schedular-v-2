@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 
 export default async function EditTemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const template = await db.emailTemplate.findUnique({
-    where: { id },
+  const template = await db.emailTemplate.findFirst({
+    where: { id, OR: [{ projectId: null }, { project: { deletedAt: null } }] },
     include: { project: { select: { ownerId: true } } },
   });
   if (!template) notFound();

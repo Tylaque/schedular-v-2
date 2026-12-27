@@ -25,9 +25,9 @@ export async function listFlaggedBookings(ownerId?: string): Promise<FlaggedBook
   };
 
   if (ownerId) {
-    where.project = { ownerId };
+    where.project = { ownerId, deletedAt: null };
   } else {
-    where.NOT = { project: { is: { slug: DEMO_SLUG } } };
+    where.project = { slug: { not: DEMO_SLUG }, deletedAt: null };
   }
 
   const bookings = await db.booking.findMany({
@@ -68,9 +68,9 @@ export async function countFlaggedBookings(ownerId?: string): Promise<number> {
     status: "confirmed",
   };
   if (ownerId) {
-    where.project = { ownerId };
+    where.project = { ownerId, deletedAt: null };
   } else {
-    where.NOT = { project: { is: { slug: DEMO_SLUG } } };
+    where.project = { slug: { not: DEMO_SLUG }, deletedAt: null };
   }
   return db.booking.count({ where });
 }
@@ -107,9 +107,9 @@ export async function listFailedProvisionings(ownerId?: string): Promise<FailedP
   };
 
   if (ownerId) {
-    where.project = { ownerId };
+    where.project = { ownerId, deletedAt: null };
   } else {
-    where.NOT = { project: { is: { slug: DEMO_SLUG } } };
+    where.project = { slug: { not: DEMO_SLUG }, deletedAt: null };
   }
 
   const bookings = await db.booking.findMany({
@@ -160,9 +160,9 @@ export async function countFailedProvisionings(ownerId?: string): Promise<number
     ],
   };
   if (ownerId) {
-    where.project = { ownerId };
+    where.project = { ownerId, deletedAt: null };
   } else {
-    where.NOT = { project: { is: { slug: DEMO_SLUG } } };
+    where.project = { slug: { not: DEMO_SLUG }, deletedAt: null };
   }
   return db.booking.count({ where });
 }

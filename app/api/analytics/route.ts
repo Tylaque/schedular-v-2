@@ -6,6 +6,7 @@ import {
   type VolumeGranularity,
 } from "@/lib/data/analytics";
 import { listProjects } from "@/lib/data/projects";
+import { projectLabel } from "@/lib/data/project-deletion";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -52,11 +53,11 @@ export async function GET(request: Request) {
     getBookingVolumeTrend({ ownerId, projectId, fromDate, toDate, granularity }),
     getAdminUtilizationChart({ ownerId, projectId }),
     getProjectHealthMetrics({ ownerId, projectId, fromDate, toDate }),
-    listProjects(ownerId),
+    listProjects(ownerId, { includeDeleted: true }),
   ]);
 
   return NextResponse.json({
-    projects: projects.map((p) => ({ id: p.id, name: p.name })),
+    projects: projects.map((p) => ({ id: p.id, name: projectLabel(p) })),
     volume,
     utilization,
     health,

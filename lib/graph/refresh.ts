@@ -1,6 +1,5 @@
 import { db } from "@/lib/db";
-
-const AZURE_AD_TOKEN_ENDPOINT = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+import { azureTokenEndpoint } from "@/lib/azure-tenant";
 
 export async function refreshAzureToken(accountId: string): Promise<string | null> {
   const account = await db.account.findUnique({ where: { id: accountId } });
@@ -18,7 +17,7 @@ export async function refreshAzureToken(accountId: string): Promise<string | nul
       refresh_token: account.refresh_token,
     });
 
-    const res = await fetch(AZURE_AD_TOKEN_ENDPOINT, {
+    const res = await fetch(azureTokenEndpoint(process.env.AZURE_AD_TENANT_ID), {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,

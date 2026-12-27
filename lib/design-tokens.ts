@@ -277,8 +277,8 @@ export const pageTitleStyle: CSSProperties = {
 };
 
 export const avatarTile: CSSProperties = {
-  width: 48,
-  height: 48,
+  width: 56,
+  height: 56,
   borderRadius: designTokens.radius.icon,
   display: "flex",
   alignItems: "center",

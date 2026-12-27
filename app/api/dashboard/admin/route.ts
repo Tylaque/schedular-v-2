@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   // the super_admin's own projects to be in scope (data is ownerId-scoped).
   if (actor.role === "super_admin" && !isSelf) {
     const inScope = await db.projectAdmin.findFirst({
-      where: { adminId, project: { ownerId: actor.id } },
+      where: { adminId, project: { ownerId: actor.id, deletedAt: null } },
       select: { id: true },
     });
     if (!inScope) {
