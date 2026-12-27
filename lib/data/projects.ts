@@ -34,6 +34,7 @@ export type ProjectWithAdmins = {
   defaultSessionTypeId: string | null;
   defaultSessionTypeName: string | null;
   reminderSchedules: { id: string; hoursBefore: number; label: string }[];
+  deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -71,6 +72,7 @@ function toProjectWithAdmins(row: {
   defaultSessionTypeId: string | null;
   defaultSessionType?: { id: string; name: string } | null;
   reminderSchedules?: { id: string; hoursBefore: number; label: string }[];
+  deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): ProjectWithAdmins {
@@ -113,6 +115,7 @@ function toProjectWithAdmins(row: {
       name: pa.admin.name,
       initials: pa.admin.initials,
     })),
+    deletedAt: row.deletedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -122,8 +125,15 @@ function slugify(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "untitled";
 }
 
-export async function listProjects(ownerId?: string): Promise<ProjectWithAdmins[]> {
-  const where: { ownerId?: string; NOT?: { slug: string } } = ownerId ? { ownerId } : { NOT: { slug: DEMO_SLUG } };
+/** Deleted projects are left out unless a history screen asks for them. */
+export async function listProjects(
+  ownerId?: string,
+  opts: { includeDeleted?: boolean } = {}
+): Promise<ProjectWithAdmins[]> {
+  const where = {
+    ...(ownerId ? { ownerId } : { NOT: { slug: DEMO_SLUG } }),
+    ...(opts.includeDeleted ? {} : { deletedAt: null }),
+  };
   const rows = await db.project.findMany({
     where,
     include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, defaultSessionType: { select: { id: true, name: true } } },
@@ -134,7 +144,7 @@ export async function listProjects(ownerId?: string): Promise<ProjectWithAdmins[
 
 export async function listProjectsForAdmin(adminId: string): Promise<ProjectWithAdmins[]> {
   const rows = await db.project.findMany({
-    where: { NOT: { slug: DEMO_SLUG }, admins: { some: { adminId } } },
+    where: { deletedAt: null, NOT: { slug: DEMO_SLUG }, admins: { some: { adminId } } },
     include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, defaultSessionType: { select: { id: true, name: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -142,8 +152,8 @@ export async function listProjectsForAdmin(adminId: string): Promise<ProjectWith
 }
 
 export async function getProjectBySlug(slug: string): Promise<ProjectWithAdmins | null> {
-  const row = await db.project.findUnique({
-    where: { slug },
+  const row = await db.project.findFirst({
+    where: { slug, deletedAt: null },
       include: {
         admins: { include: { admin: true } },
         owner: { select: { name: true } },
@@ -273,7 +283,7 @@ export async function updateProject(
     defaultSessionTypeId?: string | null;
   }
 ): Promise<{ project: ProjectWithAdmins; offboarding: OffboardingSummary }> {
-  const existing = await db.project.findUnique({ where: { slug } });
+  const existing = await db.project.findFirst({ where: { slug, deletedAt: null } });
   if (!existing) throw new Error(`Project "${slug}" not found`);
 
   // Capture old admin list BEFORE the transaction

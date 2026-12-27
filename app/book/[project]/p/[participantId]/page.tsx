@@ -3,6 +3,8 @@ import { getProjectBySlug } from "@/lib/data/projects";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { getSlotAdminMap } from "@/lib/data/bookings";
 import { getParticipantById } from "@/lib/data/participants";
+import { isProjectDeleted } from "@/lib/data/project-deletion";
+import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +16,7 @@ export default async function PersonalizedBookPage({
 }) {
   const { project: slug, participantId } = await params;
   const project = await getProjectBySlug(slug);
-  if (!project) return notFound();
+  if (!project) return (await isProjectDeleted(slug)) ? <ProjectUnavailable /> : notFound();
 
   const participant = await getParticipantById(participantId);
   if (!participant) return notFound();

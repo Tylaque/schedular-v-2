@@ -5,6 +5,7 @@ import { getActiveTemplate, getActiveTemplateByAudience, renderTemplate } from "
 import { logNotification } from "@/lib/data/notifications";
 import { provisionMeeting, removeMeeting, updateMeetingTime } from "@/lib/data/meetings";
 import { isAdminAvailableForSlot } from "@/lib/data/availability-ranges";
+import { lockLiveProject } from "@/lib/data/project-deletion";
 import { isAdminCertifiedForProject } from "@/lib/data/certifications";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
@@ -120,8 +121,8 @@ async function sendNotification(
   console.log(`[notify] ENTRY category=${category} bookingId=${booking.id} projectId=${booking.projectId}`);
   try {
     const [project, admin] = await Promise.all([
-      db.project.findUnique({
-        where: { id: booking.projectId },
+      db.project.findFirst({
+        where: { id: booking.projectId, deletedAt: null },
         select: { id: true, slug: true, name: true, company: true, timezone: true, ownerId: true, meetingPlatformPreference: true },
       }),
       db.admin.findUnique({
@@ -314,8 +315,8 @@ export async function getEligibleAdmins(
 ): Promise<string[]> {
   const client = tx ?? db;
 
-  const project = await client.project.findUnique({
-    where: { id: projectId },
+  const project = await client.project.findFirst({
+    where: { id: projectId, deletedAt: null },
     select: {
       durationMinutes: true,
       bufferMinutes: true,
@@ -489,7 +490,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" };
 type BookingResult = BookingOk | BookingErr;
 
 export async function createBooking(input: {
@@ -518,6 +519,10 @@ export async function createBooking(input: {
         const slotLocked = await acquireAdvisoryLock(tx, `bslot:${input.projectId}|${input.dateKey}|${input.time}`);
         if (!slotLocked) {
           return { ok: false as const, reason: "slot_full" as const };
+        }
+
+        if (!(await lockLiveProject(tx, input.projectId))) {
+          return { ok: false as const, reason: "project_unavailable" as const };
         }
 
         const project = await tx.project.findUnique({
@@ -839,6 +844,8 @@ export async function rescheduleBookingTime(
 
   try {
     const result: RescheduleResult = await db.$transaction(async (tx): Promise<RescheduleResult> => {
+      if (!(await lockLiveProject(tx, original.projectId))) return { ok: false as const, reason: "not_found" as const };
+
       const project = await tx.project.findUnique({
         where: { id: original.projectId },
         select: { sessionCapacity: true },
@@ -967,8 +974,8 @@ export async function isAdminEligibleForSlot(
   skipAvailability?: boolean
 ): Promise<boolean> {
   const client = tx ?? db;
-  const project = await client.project.findUnique({
-    where: { id: projectId },
+  const project = await client.project.findFirst({
+    where: { id: projectId, deletedAt: null },
     select: { durationMinutes: true, bufferMinutes: true, maxSessionsPerAdminPerDay: true },
   });
   if (!project) return false;

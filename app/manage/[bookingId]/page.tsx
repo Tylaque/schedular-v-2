@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { hoursUntilSession, isSessionInPast } from "@/lib/slotHelpers";
 import { verifyManageToken } from "@/lib/manage-token";
+import ProjectUnavailable from "@/components/ProjectUnavailable";
 import ManageBooking from "./ManageBooking";
 import ManageBookingLocked from "./ManageBookingLocked";
 import ManageBookingResolved from "./ManageBookingResolved";
@@ -18,6 +19,12 @@ export default async function ManagePage({
 }) {
   const { bookingId } = await params;
   const { token, rescheduled } = await searchParams;
+
+  const deleted = await db.booking.findFirst({
+    where: { id: bookingId, project: { deletedAt: { not: null } } },
+    select: { id: true },
+  });
+  if (deleted) return <ProjectUnavailable />;
 
   const verified = token ? verifyManageToken(token) : null;
   if (!verified || verified.bookingId !== bookingId) {

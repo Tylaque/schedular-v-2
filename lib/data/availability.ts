@@ -84,8 +84,8 @@ export async function getConsolidatedAvailability(
   // ── Phase 1: all queries that only need projectId (input) ──────────
   const _t0 = performance.now();
   const [project, projectAdmins, requiredCerts, bookingCounts, offeredSlots] = await Promise.all([
-    db.project.findUnique({
-      where: { id: projectId },
+    db.project.findFirst({
+      where: { id: projectId, deletedAt: null },
       select: {
         sessionCapacity: true,
         durationMinutes: true,

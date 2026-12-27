@@ -7,6 +7,7 @@ import { stripHtml } from "@/lib/html-to-text";
 import { createBooking } from "@/lib/data/bookings";
 import { log } from "@/lib/log";
 import { sendIntegrationFailureAlert } from "@/lib/data/monitoring-alerts";
+import { isLiveProject } from "@/lib/data/project-deletion";
 import type { Prisma } from "@prisma/client";
 import { signWaitlistClaimToken } from "@/lib/waitlist-claim-token";
 
@@ -18,7 +19,9 @@ export async function joinWaitlist(input: {
   email: string;
   dateKey?: string;
   time?: string;
-}) {
+}): Promise<{ id: string } | null> {
+  if (!(await isLiveProject(input.projectId))) return null;
+
   const entry = await db.waitlistEntry.create({
     data: {
       projectId: input.projectId,
@@ -62,7 +65,7 @@ export async function joinWaitlist(input: {
 export async function getWaitlistEntry(entryId: string) {
   return db.waitlistEntry.findUnique({
     where: { id: entryId },
-    include: { project: { select: { name: true, company: true, durationMinutes: true } } },
+    include: { project: { select: { name: true, company: true, durationMinutes: true, deletedAt: true } } },
   });
 }
 
@@ -92,7 +95,7 @@ export async function listWaitlistForProject(projectId: string) {
 
 export async function expireStaleOffers() {
   const stale = await db.waitlistEntry.findMany({
-    where: { status: "offered", expiresAt: { lt: new Date() } },
+    where: { status: "offered", expiresAt: { lt: new Date() }, project: { deletedAt: null } },
     select: { id: true, projectId: true, dateKey: true, time: true },
   });
   if (stale.length === 0) return;
@@ -118,6 +121,8 @@ export async function offerNextWaitlistEntry(
   dateKey: string,
   time: string
 ) {
+  if (!(await isLiveProject(projectId))) return null;
+
   const exactMatch = await db.waitlistEntry.findFirst({
     where: { projectId, dateKey, time, status: "waiting" },
     orderBy: { createdAt: "asc" },
@@ -290,6 +295,11 @@ export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: numb
     await db.waitlistEntry.updateMany({
       where: { id: entryId, status: "claimed", claimedBookingId: null },
       data: { status: "claimed", claimedBookingId: result.booking.id },
+    });
+  } else if (result.reason === "project_unavailable") {
+    await db.waitlistEntry.updateMany({
+      where: { id: entryId, status: "claimed", claimedBookingId: null },
+      data: { status: "waiting", offeredAt: null, expiresAt: null },
     });
   } else if (result.reason === "slot_full") {
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "expired" } });

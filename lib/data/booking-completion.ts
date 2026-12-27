@@ -38,7 +38,7 @@ export function getBookingDisplayStatus(args: {
  */
 export async function completePastConfirmedBookings(): Promise<number> {
   const candidates = await db.booking.findMany({
-    where: { status: "confirmed", project: { autoCompleteBookings: true } },
+    where: { status: "confirmed", project: { autoCompleteBookings: true, deletedAt: null } },
     select: {
       id: true,
       dateKey: true,

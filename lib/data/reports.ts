@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { bookingDateWindow, countRangeSlots } from "@/lib/data/availability";
 import { DEMO_SLUG, DEMO_STAFF_IDS } from "@/lib/demo";
+import { projectLabel } from "@/lib/data/project-deletion";
 import type { Prisma } from "@prisma/client";
 
 export type ReportRow = Record<string, string | number | boolean | null>;
@@ -121,11 +122,11 @@ async function generateBookingsSummary(ownerId?: string): Promise<ReportRow[]> {
   }
   const rows = await db.booking.findMany({
     where,
-    include: { project: { select: { name: true } }, admin: { select: { name: true } } },
+    include: { project: { select: { name: true, deletedAt: true } }, admin: { select: { name: true } } },
     orderBy: [{ dateKey: "asc" }, { time: "asc" }],
   });
   return rows.map((r) => ({
-    projectName: r.project.name,
+    projectName: projectLabel(r.project),
     adminName: r.admin.name,
     dateKey: r.dateKey,
     time: r.time,
@@ -140,7 +141,7 @@ async function generateAdminUtilization(ownerId?: string): Promise<ReportRow[]> 
   const projectFilter = ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } };
   const projects = await db.project.findMany({
     where: projectFilter,
-    select: { id: true, name: true, availabilityPeriodDays: true },
+    select: { id: true, name: true, deletedAt: true, availabilityPeriodDays: true },
   });
   const rows: ReportRow[] = [];
   for (const project of projects) {
@@ -159,7 +160,7 @@ async function generateAdminUtilization(ownerId?: string): Promise<ReportRow[]> 
       });
       const totalSlotsPerAdmin = slotCounts.byAdmin[admin.id] ?? 0;
       rows.push({
-        projectName: project.name,
+        projectName: projectLabel(project),
         adminName: admin.name,
         totalSlots: totalSlotsPerAdmin,
         bookedSlots: bookingCount,
@@ -174,7 +175,7 @@ async function generateParticipantActivity(ownerId?: string): Promise<ReportRow[
   const where = ownerId ? { project: { ownerId } } : { project: { slug: { not: DEMO_SLUG } } };
   const participants = await db.participant.findMany({
     where,
-    include: { project: { select: { name: true } } },
+    include: { project: { select: { name: true, deletedAt: true } } },
     orderBy: [{ projectId: "asc" }, { email: "asc" }],
   });
   const rows: ReportRow[] = [];
@@ -183,7 +184,7 @@ async function generateParticipantActivity(ownerId?: string): Promise<ReportRow[
       where: { projectId: p.projectId, participantEmail: p.email, status: "confirmed" },
     });
     rows.push({
-      projectName: p.project.name,
+      projectName: projectLabel(p.project),
       name: p.name,
       email: p.email,
       status: p.status,
@@ -197,7 +198,7 @@ async function generateProjectProgress(ownerId?: string): Promise<ReportRow[]> {
   const projectFilter = ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } };
   const projects = await db.project.findMany({
     where: projectFilter,
-    select: { id: true, name: true, status: true, availabilityPeriodDays: true },
+    select: { id: true, name: true, deletedAt: true, status: true, availabilityPeriodDays: true },
   });
   const rows: ReportRow[] = [];
   for (const project of projects) {
@@ -209,7 +210,7 @@ async function generateProjectProgress(ownerId?: string): Promise<ReportRow[]> {
       }),
     ]);
     rows.push({
-      projectName: project.name,
+      projectName: projectLabel(project),
       status: project.status,
       totalSlots: availableSlots,
       bookedSlots: bookedSlots,
@@ -223,9 +224,9 @@ async function generateTemplateUsage(ownerId?: string): Promise<ReportRow[]> {
   const projectFilter = ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } };
   const projects = await db.project.findMany({
     where: projectFilter,
-    select: { id: true, name: true },
+    select: { id: true, name: true, deletedAt: true },
   });
-  const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+  const projectMap = new Map(projects.map((p) => [p.id, projectLabel(p)]));
   const templates = await db.emailTemplate.findMany({
     where: ownerId
       ? { OR: [{ projectId: null }, { project: { ownerId } }] }

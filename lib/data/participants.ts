@@ -42,7 +42,7 @@ export async function addParticipant(
   });
 
   let emailSent = false;
-  const project = await db.project.findUnique({ where: { id: projectId }, select: { status: true } });
+  const project = await db.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { status: true } });
   if (project?.status === "active") {
     try {
       await sendParticipantInvitation(participant.id);
@@ -134,6 +134,7 @@ export async function sendParticipantInvitation(participantId: string): Promise<
     include: { project: true },
   });
   if (!participant) throw new Error("Participant not found");
+  if (participant.project.deletedAt) throw new Error("Project is deleted");
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
   const bookingLink = `${baseUrl}/book/${participant.project.slug}/p/${participant.id}`;
@@ -193,6 +194,9 @@ export async function sendParticipantInvitationsForProject(
   } else {
     where.status = { in: ["invited", "link_sent", "reminded"] };
   }
+
+  const project = await db.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { id: true } });
+  if (!project) return { sent: 0, failed: 0 };
 
   const participants = await db.participant.findMany({ where });
   let sent = 0;

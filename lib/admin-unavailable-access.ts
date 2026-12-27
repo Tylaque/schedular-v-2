@@ -8,7 +8,7 @@ export async function checkAdminUnavailableAccess(
   toDate: string,
 ): Promise<boolean> {
   const affectedBookings = await db.booking.findMany({
-    where: { adminId, dateKey: { gte: fromDate, lte: toDate }, status: "confirmed" },
+    where: { adminId, dateKey: { gte: fromDate, lte: toDate }, status: "confirmed", project: { deletedAt: null } },
     select: { projectId: true },
   });
   const affectedProjectIds = [...new Set(affectedBookings.map((booking) => booking.projectId))];
@@ -33,7 +33,7 @@ export async function checkAdminUnavailableAccess(
   // Preserve the existing staff requirement that the target admin belongs to
   // at least one project owned by the caller.
   const inScope = await db.projectAdmin.findFirst({
-    where: { adminId, project: { ownerId: actor.id } },
+    where: { adminId, project: { ownerId: actor.id, deletedAt: null } },
     select: { id: true },
   });
   return Boolean(inScope);
@@ -43,6 +43,6 @@ export async function isAdminUnavailableProjectManageable(
   actor: AuthorizationActor,
   projectId: string,
 ): Promise<boolean> {
-  const project = await db.project.findUnique({ where: { id: projectId }, select: { ownerId: true } });
+  const project = await db.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { ownerId: true } });
   return Boolean(project && canManageProject(actor, project));
 }

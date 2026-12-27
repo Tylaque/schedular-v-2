@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { auth } from "@/auth";
-import { canManageProject } from "@/lib/authz";
+import { canManageProject, isOrgOwner } from "@/lib/authz";
 import { listProjects } from "@/lib/data/projects";
 import { getOwnerGraphStatus } from "@/lib/graph/tokens";
 import { zoomPoolConfigured } from "@/lib/zoom/client";
@@ -31,6 +31,7 @@ async function ProjectsList() {
     <ProjectsClient
       projects={projects}
       editableProjectIds={editableProjectIds}
+      canDelete={isOrgOwner(role)}
       ownerStatusMap={ownerStatusMap}
       zoomPoolConfigured={zoomPoolConfigured()}
     />

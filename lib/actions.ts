@@ -12,6 +12,7 @@ import {
   updateProject as dataUpdateProject,
 } from "@/lib/data/projects";
 import { canManageProject, requireActiveSession, requireRole, requireProjectAccess, requireBookingAccess, type AuthorizationActor } from "@/lib/authz";
+import { deleteProject, previewProjectDeletion, restoreProject } from "@/lib/data/project-deletion";
 import { logoInitialsError } from "@/lib/logo-initials";
 import { setAdminAvailabilityBulk } from "@/lib/data/availability";
 import { createBooking, cancelBooking } from "@/lib/data/bookings";
@@ -150,7 +151,7 @@ export async function confirmBookingAction(input: {
   sessionTypeId?: string;
 }): Promise<
   | { ok: true; adminName: string; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" }
 > {
   if (!input.projectId || !isValidBookingParticipant(input.participantName, input.participantEmail)) {
     return { ok: false, reason: "slot_full" };
@@ -276,6 +277,37 @@ export async function updateProjectAction(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Deleting and restoring projects — org_owner only
+// ---------------------------------------------------------------------------
+
+async function projectDeletionActor(actor: AuthorizationActor) {
+  const admin = await db.admin.findUnique({ where: { id: actor.id }, select: { name: true } });
+  return { id: actor.id, label: admin?.name ?? actor.id };
+}
+
+export async function previewProjectDeletionAction(projectId: string) {
+  const actor = await activeActorForRoles(["org_owner"]);
+  if (!actor) return { ok: false as const, reason: "unauthorized" as const };
+  return previewProjectDeletion(projectId);
+}
+
+export async function deleteProjectAction(projectId: string, typedName: string) {
+  const actor = await activeActorForRoles(["org_owner"]);
+  if (!actor) return { ok: false as const, reason: "unauthorized" as const };
+  const result = await deleteProject(projectId, String(typedName ?? ""), await projectDeletionActor(actor));
+  if (result.ok) revalidatePath("/admin", "layout");
+  return result;
+}
+
+export async function restoreProjectAction(projectId: string) {
+  const actor = await activeActorForRoles(["org_owner"]);
+  if (!actor) return { ok: false as const, reason: "unauthorized" as const };
+  const result = await restoreProject(projectId, await projectDeletionActor(actor));
+  if (result.ok) revalidatePath("/admin", "layout");
+  return result;
+}
+
 export async function saveTemplateAction(formData: {
   category: "admin_invitation" | "availability_request" | "participant_invitation" | "booking_confirmation" | "reminder_24h" | "reminder_1h" | "reminder" | "reschedule_notice" | "cancellation_notice" | "waitlist_offer";
   audience: "admin" | "participant" | "super_admin";
@@ -382,8 +414,10 @@ export async function joinWaitlistAction(input: {
     throw new Error("Too many requests. Please try again later.");
   }
 
-  await joinWaitlist(input);
+  const entry = await joinWaitlist(input);
+  if (!entry) return { ok: false as const, reason: "project_unavailable" as const };
   revalidatePath(`/book/${input.projectId}`);
+  return { ok: true as const };
 }
 
 export async function claimWaitlistOfferAction(entryId: string, token: string) {
