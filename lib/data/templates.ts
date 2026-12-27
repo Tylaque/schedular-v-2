@@ -118,6 +118,10 @@ export async function getActiveTemplateByAudience(
   return globalTemplate;
 }
 
+// Categories whose sender picks a template per audience (see sendNotification in
+// lib/data/bookings.ts). Every other category has one live template per scope.
+const PER_AUDIENCE_CATEGORIES: ReadonlySet<EmailCategory> = new Set<EmailCategory>(["booking_confirmation"]);
+
 export async function createTemplateVersion(input: {
   category: EmailCategory;
   audience: EmailAudience;
@@ -127,22 +131,23 @@ export async function createTemplateVersion(input: {
   actor?: { id: string; name: string };
 }): Promise<Prisma.EmailTemplateGetPayload<{}>> {
   const result = await db.$transaction(async (tx) => {
+    // The rows this save replaces. Without the audience, saving the admin
+    // confirmation would retire the participant's and stop those emails.
+    const replaced: Prisma.EmailTemplateWhereInput = {
+      category: input.category,
+      projectId: input.projectId ?? null,
+      isActive: true,
+      ...(PER_AUDIENCE_CATEGORIES.has(input.category) ? { audience: input.audience } : {}),
+    };
     const currentActive = await tx.emailTemplate.findFirst({
-      where: {
-        category: input.category,
-        projectId: input.projectId ?? null,
-        isActive: true,
-      },
+      where: replaced,
       orderBy: { version: "desc" },
     });
 
     const nextVersion = currentActive ? currentActive.version + 1 : 1;
 
     if (currentActive) {
-      await tx.emailTemplate.update({
-        where: { id: currentActive.id },
-        data: { isActive: false },
-      });
+      await tx.emailTemplate.updateMany({ where: replaced, data: { isActive: false } });
     }
 
     const created = await tx.emailTemplate.create({
