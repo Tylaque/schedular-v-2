@@ -181,6 +181,8 @@ async function provisionTeamsMeeting(
     adminId: booking.adminId,
     dateKey: booking.dateKey,
     time: booking.time,
+    timezone: project.timezone,
+    durationMinutes: project.durationMinutes,
   });
 
   if ("error" in result) {
@@ -500,6 +502,8 @@ export async function updateMeetingTime(
       adminId: booking.adminId,
       dateKey: newDateKey,
       time: newTime,
+      timezone: project.timezone,
+      durationMinutes: project.durationMinutes,
       calendarEventId: booking.calendarEventId,
     });
     if ("error" in result) {
