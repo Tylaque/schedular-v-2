@@ -17,10 +17,10 @@ import {
   primaryButtonHover,
   statusChip,
   statusDot,
-  avatarTile,
   editLink,
   editLinkHover,
 } from "@/lib/design-tokens";
+import ProjectBadge from "@/components/ProjectBadge";
 import { PlatformChip } from "@/components/shared/PlatformChip";
 import type { PlatformKey } from "@/components/shared/PlatformChip";
 
@@ -55,7 +55,7 @@ function MetaRow({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-function EditLink({ href }: { href: string }) {
+function EditLink({ href, projectName }: { href: string; projectName: string }) {
   const [active, setActive] = useState(false);
   return (
     <Link
@@ -64,8 +64,9 @@ function EditLink({ href }: { href: string }) {
       onMouseLeave={() => setActive(false)}
       onFocus={() => setActive(true)}
       onBlur={() => setActive(false)}
-      style={active ? editLinkHover : { ...editLink, color: "var(--dt-link)" }}
-      className="shrink-0"
+      aria-label={`Edit ${projectName}`}
+      style={active ? { ...editLink, ...editLinkHover } : { ...editLink, color: "var(--dt-link)" }}
+      className="relative z-10 -mt-3 shrink-0 inline-flex items-center justify-center min-w-[44px] min-h-[44px]"
     >
       Edit
     </Link>
@@ -108,14 +109,17 @@ function platformStates(
 
 function ProjectCard({
   project,
+  canEdit,
   ownerStatus,
   zoomPoolConfigured,
 }: {
   project: ProjectWithAdmins;
+  canEdit: boolean;
   ownerStatus: OwnerStatus;
   zoomPoolConfigured: boolean;
 }) {
   const chips = platformStates(project, ownerStatus, zoomPoolConfigured);
+  const editHref = `/admin/projects/${project.slug}/edit`;
   const lockDate = project.availabilityLockDate.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
@@ -123,18 +127,21 @@ function ProjectCard({
   });
 
   return (
-    <article className="project-card flex items-start gap-4">
-      <div
-        style={{ ...avatarTile, backgroundColor: project.branding.primaryColor }}
-        aria-hidden="true"
-      >
-        {project.branding.logoInitial}
-      </div>
+    <article className="project-card relative flex items-start gap-4">
+      <ProjectBadge initials={project.branding.logoInitial} color={project.branding.primaryColor} />
 
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="truncate dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>
-            {project.name}
+            {canEdit ? (
+              // The ::after layer stretches this one link over the whole card,
+              // so tap, keyboard and "open in new tab" all work natively.
+              <Link href={editHref} className="after:absolute after:inset-0 after:content-['']">
+                {project.name}
+              </Link>
+            ) : (
+              project.name
+            )}
           </h3>
           <StatusBadge status={project.status} />
         </div>
@@ -177,17 +184,19 @@ function ProjectCard({
         )}
       </div>
 
-      <EditLink href={`/admin/projects/${project.slug}/edit`} />
+      {canEdit && <EditLink href={editHref} projectName={project.name} />}
     </article>
   );
 }
 
 export default function ProjectsClient({
   projects,
+  editableProjectIds,
   ownerStatusMap,
   zoomPoolConfigured,
 }: {
   projects: ProjectWithAdmins[];
+  editableProjectIds: string[];
   ownerStatusMap: Map<string, OwnerStatus>;
   zoomPoolConfigured: boolean;
 }) {
@@ -279,11 +288,12 @@ export default function ProjectsClient({
           )}
 
           {filtered.length > 0 && (
-            <div style={{ display: "grid", gap: designTokens.spacing.cardGap }}>
+            <div className="grid-cols-1" style={{ display: "grid", gap: designTokens.spacing.cardGap }}>
               {filtered.map((p) => (
                 <ProjectCard
                   key={p.slug}
                   project={p}
+                  canEdit={editableProjectIds.includes(p.id)}
                   ownerStatus={p.ownerId ? ownerStatusMap.get(p.ownerId) ?? null : null}
                   zoomPoolConfigured={zoomPoolConfigured}
                 />

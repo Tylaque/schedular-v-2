@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { auth } from "@/auth";
+import { canManageProject } from "@/lib/authz";
 import { listProjects } from "@/lib/data/projects";
 import { getOwnerGraphStatus } from "@/lib/graph/tokens";
 import { zoomPoolConfigured } from "@/lib/zoom/client";
@@ -14,6 +15,11 @@ async function ProjectsList() {
   const ownerId = role === "org_owner" ? undefined : session?.user?.id;
   const projects = await listProjects(ownerId);
 
+  const userId = session?.user?.id;
+  const editableProjectIds = userId
+    ? projects.filter((p) => canManageProject({ id: userId, role }, p)).map((p) => p.id)
+    : [];
+
   const uniqueOwnerIds = [...new Set(projects.map((p) => p.ownerId).filter(Boolean))] as string[];
   const statuses = await Promise.all(
     uniqueOwnerIds.map((oid) => getOwnerGraphStatus(oid).catch(() => null))
@@ -24,6 +30,7 @@ async function ProjectsList() {
   return (
     <ProjectsClient
       projects={projects}
+      editableProjectIds={editableProjectIds}
       ownerStatusMap={ownerStatusMap}
       zoomPoolConfigured={zoomPoolConfigured()}
     />

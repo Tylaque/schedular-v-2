@@ -12,6 +12,7 @@ import {
   updateProject as dataUpdateProject,
 } from "@/lib/data/projects";
 import { canManageProject, requireActiveSession, requireRole, requireProjectAccess, requireBookingAccess, type AuthorizationActor } from "@/lib/authz";
+import { logoInitialsError } from "@/lib/logo-initials";
 import { setAdminAvailabilityBulk } from "@/lib/data/availability";
 import { createBooking, cancelBooking } from "@/lib/data/bookings";
 import { isSessionInPast } from "@/lib/slotHelpers";
@@ -110,6 +111,8 @@ export async function createProjectAction(formData: {
 
   if (formData.durationMinutes < 5 || formData.durationMinutes > 480) return;
   if (formData.availabilityPeriodDays < 1 || formData.availabilityPeriodDays > 365) return;
+  const initialsError = logoInitialsError(formData.branding.logoInitial);
+  if (initialsError) return { ok: false as const, reason: initialsError };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId ?? actor.id : actor.id;
   const created = await dataCreateProject({ ...formData, ownerId: effectiveOwnerId });
@@ -244,6 +247,8 @@ export async function updateProjectAction(
   if (formData.availabilityPeriodDays < 1 || formData.availabilityPeriodDays > 365) {
     return { ok: false, reason: "Availability period must be 1–365 days." };
   }
+  const initialsError = logoInitialsError(formData.branding.logoInitial, project.branding.logoInitial);
+  if (initialsError) return { ok: false, reason: initialsError };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId : actor.id;
   const wasActive = project.status === "active";
