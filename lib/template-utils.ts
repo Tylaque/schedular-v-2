@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import sanitizeHtml from "sanitize-html";
 
-const TEMPLATE_ALLOWED_TAGS = ["div", "h1", "p", "strong", "a", "br", "img"];
+const TEMPLATE_ALLOWED_TAGS = ["div", "h1", "p", "strong", "a", "br", "img", "em", "ul", "li"];
 const SAFE_CSS_VALUE = /^(?!.*(?:url\s*\(|expression|javascript|@import|\\|[<>])).{1,120}$/i;
 const TEMPLATE_ALLOWED_STYLES: Record<string, Record<string, RegExp[]>> = {
   "*": Object.fromEntries([
@@ -67,52 +67,6 @@ export const ALL_CATEGORIES: EmailCategoryTuple[] = [
   { value: "zoom_fallback_to_teams", label: "Zoom → Teams Fallback (Owner)", defaultAudience: "super_admin" },
   { value: "zoom_pool_full_no_fallback", label: "Zoom Unavailable, No Fallback (Owner)", defaultAudience: "super_admin" },
 ];
-
-export const PLACEHOLDER_TOKENS = [
-  "participant_name",
-  "participant_email",
-  "admin_name",
-  "admin_email",
-  "project_name",
-  "availability_period",
-  "session_date",
-  "session_time",
-  "time_zone",
-  "meeting_link",
-  "booking_link",
-  "manage_booking_link",
-  "company_logo",
-  "company_name",
-  "reminder_label",
-  "is_feedback",
-  "meeting_platform_label",
-  "has_meeting_link",
-  "no_meeting_link",
-  "zoom_account_label",
-  "zoom_account_email",
-  "has_zoom_account",
-  "no_zoom_account",
-];
-
-export const MOCK_PREVIEW_CONTEXT: Record<string, string> = {
-  participant_name: "Jane Doe",
-  admin_name: "Priya Nair",
-  project_name: "Senior PM — Round 1 Interview",
-  availability_period: "30",
-  session_date: "Monday, July 20, 2026",
-  session_time: "10:30 AM",
-  time_zone: "Africa/Nairobi (GMT+3)",
-  meeting_link: "https://teams.microsoft.com/meeting/example",
-  booking_link: "http://localhost:3000/book/senior-pm-interview",
-  manage_booking_link: "http://localhost:3000/manage/cmrbookingid123",
-  company_logo: "",
-  company_name: "Career Connections",
-  reminder_label: "24 Hour Reminder",
-  is_feedback: "",
-  meeting_platform_label: "Microsoft Teams",
-  has_meeting_link: "true",
-  no_meeting_link: "",
-};
 
 /**
  * Process {{#unless KEY}}...{{/unless KEY}} conditional blocks.

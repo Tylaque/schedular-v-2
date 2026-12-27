@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
 import type { EmailCategory, EmailAudience, NotificationStatus } from "@prisma/client";
-import { getActiveTemplate, renderTemplate, MOCK_PREVIEW_CONTEXT } from "@/lib/data/templates";
+import { renderTemplate } from "@/lib/data/templates";
+import { sampleContext } from "@/lib/email-fields";
 import { ALL_CATEGORIES } from "@/lib/template-utils";
 
 /**
@@ -48,21 +49,33 @@ export async function logNotification(input: {
   });
 }
 
+export type TemplateDraft = {
+  category: EmailCategory;
+  audience: EmailAudience;
+  subject: string;
+  bodyHtml: string;
+};
+
 /**
- * Stubbed send — does NOT send a real email. Resolves the active template for the
- * given category, renders it with MOCK_PREVIEW_CONTEXT, and writes a log row with
- * status "test". This is the placeholder until Microsoft Graph mail-send is integrated.
+ * Stubbed send — does NOT send a real email. Renders the template (or an unsaved
+ * draft of it) with sample data and writes a log row with status "test".
+ * This is the placeholder until Microsoft Graph mail-send is integrated.
  */
 export async function sendTestEmail(
-  templateId: string,
+  templateId: string | null,
   recipientEmail: string,
-  actor?: { id: string; name: string }
+  actor?: { id: string; name: string },
+  draft?: TemplateDraft
 ) {
-  const template = await db.emailTemplate.findUniqueOrThrow({
-    where: { id: templateId },
-  });
+  const saved = templateId
+    ? await db.emailTemplate.findUniqueOrThrow({ where: { id: templateId } })
+    : null;
+  const template = saved
+    ? { ...saved, subject: draft?.subject ?? saved.subject, bodyHtml: draft?.bodyHtml ?? saved.bodyHtml }
+    : draft ? { ...draft, id: undefined, projectId: null } : null;
+  if (!template) throw new Error("Nothing to test: choose a template or pass a draft.");
 
-  const rendered = renderTemplate(template, MOCK_PREVIEW_CONTEXT);
+  const rendered = renderTemplate(template, sampleContext(template.category, template.audience));
 
   const log = await logNotification({
     templateId: template.id,

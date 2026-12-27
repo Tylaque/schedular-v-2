@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { db } = require("../lib/db.ts");
-const { createTemplateVersion, getActiveTemplate, getActiveTemplateByAudience } = require("../lib/data/templates.ts");
+const { createTemplateVersion, getActiveTemplate, getActiveTemplateByAudience, getTemplateHistory, listTemplates } = require("../lib/data/templates.ts");
+const { sendTestEmail } = require("../lib/data/notifications.ts");
 
 const AUDIENCES = ["participant", "admin", "super_admin"];
 
@@ -67,4 +68,48 @@ test("categories sent without an audience keep a single live template", async ()
     assert.deepEqual(active.map((t) => t.subject), ["new audience"]);
     assert.equal((await getActiveTemplate("reminder", project.id)).subject, "new audience");
   });
+});
+
+test("saving identical content writes nothing", async () => {
+  await withProject(async (project, save) => {
+    const first = await save("booking_confirmation", "admin", "same");
+    const again = await save("booking_confirmation", "admin", "same");
+    assert.equal(again.id, first.id);
+    assert.deepEqual(again.updatedAt, first.updatedAt);
+    assert.equal(await db.emailTemplate.count({ where: { projectId: project.id } }), 1);
+    // The same words for someone else are a different template.
+    await save("booking_confirmation", "participant", "same");
+    assert.equal(await db.emailTemplate.count({ where: { projectId: project.id, isActive: true } }), 2);
+  });
+});
+
+test("the list shows every confirmation and only emails that are sent", async () => {
+  await withProject(async (project, save) => {
+    await save("booking_confirmation", "admin", "project admin copy");
+    const rows = await listTemplates(project.id);
+    const confirmations = rows.filter((r) => r.category === "booking_confirmation");
+    assert.deepEqual(confirmations.map((r) => r.audience), AUDIENCES);
+    assert.deepEqual(confirmations.map((r) => r.subject === "project admin copy"), [false, true, false]);
+    assert.ok(!rows.some((r) => ["availability_request", "reminder_24h", "reminder_1h"].includes(r.category)));
+    await save("booking_confirmation", "participant", "other audience");
+    const history = await getTemplateHistory("booking_confirmation", "admin", project.id);
+    assert.deepEqual(history.map((h) => h.subject), ["project admin copy"]);
+  });
+});
+
+test("an unsaved draft can be tested, and is only logged", async () => {
+  const sentBefore = globalThis.__AUTH_MATRIX__.emailSends.length;
+  const log = await sendTestEmail(null, "draft-test@example.test", undefined, {
+    category: "waitlist_offer", audience: "participant", subject: "For {{participant_name}}", bodyHtml: "<p>{{session_date}}</p>",
+  });
+  try {
+    assert.equal(log.status, "test");
+    assert.equal(log.templateId, null);
+    assert.equal(log.subject, "For Jane Doe");
+    assert.equal(log.renderedBody, "<p>2026-07-20</p>");
+    assert.equal(globalThis.__AUTH_MATRIX__.emailSends.length, sentBefore);
+  } finally {
+    await db.auditLog.deleteMany({ where: { entityType: "NotificationLog", entityId: log.id } });
+    await db.notificationLog.delete({ where: { id: log.id } });
+  }
 });

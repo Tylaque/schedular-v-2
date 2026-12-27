@@ -2,7 +2,7 @@ import { auth } from "@/auth";
 import Link from "next/link";
 import { listTemplates } from "@/lib/data/templates";
 import { listProjects } from "@/lib/data/projects";
-import { ALL_CATEGORIES } from "@/lib/template-utils";
+import { AUDIENCE_LABELS, fieldLabel, getEmailType } from "@/lib/email-fields";
 import TemplateListView from "@/components/TemplateListView";
 
 export const dynamic = "force-dynamic";
@@ -45,7 +45,7 @@ export default async function AdminTemplatesPage({
         <label className="text-xs font-medium text-gray-500 mr-2 dark:text-gray-400">Scope:</label>
         <TemplateListView
           templates={templates}
-          projects={projects.map((p) => ({ id: p.slug, name: p.name }))}
+          projects={projects.map((p) => ({ id: p.id, name: p.name }))}
           selectedProjectId={selectedProjectId}
           AUDIENCE_BADGE={AUDIENCE_BADGE}
         />
@@ -65,15 +65,15 @@ export default async function AdminTemplatesPage({
           </thead>
           <tbody>
             {templates.map((t) => {
-              const catLabel = ALL_CATEGORIES.find((c) => c.value === t.category)?.label ?? t.category;
+              const catLabel = getEmailType(t.category)?.label ?? t.category;
               const isPlaceholder = !t.id;
               return (
-                <tr key={t.category} className="border-b border-gray-200 last:border-b-0 dark:border-gray-700">
+                <tr key={`${t.category}/${t.audience}`} className="border-b border-gray-200 last:border-b-0 dark:border-gray-700">
                   <td className="px-4 py-3 font-medium text-gray-900 dark:text-gray-50">{catLabel}</td>
                   <td className="px-4 py-3">
                     {t.audience ? (
                       <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${AUDIENCE_BADGE[t.audience] ?? ""}`}>
-                        {t.audience}
+                        {AUDIENCE_LABELS[t.audience]}
                       </span>
                     ) : (
                       <span className="text-xs text-gray-300 dark:text-gray-400">—</span>
@@ -83,7 +83,7 @@ export default async function AdminTemplatesPage({
                     {isPlaceholder ? (
                       <span className="text-gray-400 italic dark:text-gray-500">Not yet customized</span>
                     ) : (
-                      t.subject
+                      t.subject.replace(/\{\{(\w+)\}\}/g, (_, key: string) => `[${fieldLabel(key, t.category)}]`)
                     )}
                   </td>
                   <td className="px-4 py-3 text-gray-500 dark:text-gray-400">
@@ -101,7 +101,7 @@ export default async function AdminTemplatesPage({
                   <td className="px-4 py-3 text-right">
                     {isPlaceholder ? (
                       <Link
-                        href={`/admin/templates/new`}
+                        href={`/admin/templates/new?category=${t.category}&audience=${t.audience}`}
                         className="text-brand-600 hover:text-brand-700 font-medium"
                       >
                         Create
