@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
+import type { EmailAudience, EmailCategory } from "@prisma/client";
 import {
   createProject as dataCreateProject,
   getProjectBySlug,
@@ -19,7 +20,7 @@ import { createBooking, cancelBooking } from "@/lib/data/bookings";
 import { isSessionInPast } from "@/lib/slotHelpers";
 import { joinWaitlist, claimWaitlistOffer } from "@/lib/data/waitlist";
 import { createTemplateVersion } from "@/lib/data/templates";
-import { sendTestEmail } from "@/lib/data/notifications";
+import { sendTestEmail, type TemplateDraft } from "@/lib/data/notifications";
 import { inviteAssociate } from "@/lib/data/admins";
 import { previewAdminUnavailable, commitAdminUnavailable, previewDateShift, commitDateShift } from "@/lib/data/bulk-reschedule";
 import { isOrgOwner, isSuperAdmin } from "@/lib/authz";
@@ -309,8 +310,8 @@ export async function restoreProjectAction(projectId: string) {
 }
 
 export async function saveTemplateAction(formData: {
-  category: "admin_invitation" | "availability_request" | "participant_invitation" | "booking_confirmation" | "reminder_24h" | "reminder_1h" | "reminder" | "reschedule_notice" | "cancellation_notice" | "waitlist_offer";
-  audience: "admin" | "participant" | "super_admin";
+  category: EmailCategory;
+  audience: EmailAudience;
   projectId: string | null;
   subject: string;
   bodyHtml: string;
@@ -464,14 +465,16 @@ export async function commitDateShiftAction(projectId: string, fromDate: string,
   return result;
 }
 
-export async function sendTestAction(templateId: string, recipientEmail: string) {
+export async function sendTestAction(templateId: string | null, recipientEmail: string, draft?: TemplateDraft) {
   const actor = await requireActiveSession();
   const auditActor = await db.admin.findUnique({ where: { id: actor.id }, select: { name: true } });
-  const template = await db.emailTemplate.findUnique({ where: { id: templateId }, select: { projectId: true } });
+  const template = templateId
+    ? await db.emailTemplate.findUnique({ where: { id: templateId }, select: { projectId: true } })
+    : null;
   if (template?.projectId) await requireProjectAccess(actor, template.projectId);
   else requireRole(actor, ["org_owner"]);
-  await sendTestEmail(templateId, recipientEmail, { id: actor.id, name: auditActor?.name ?? actor.id });
-  revalidatePath(`/admin/templates/${templateId}/edit`);
+  await sendTestEmail(templateId, recipientEmail, { id: actor.id, name: auditActor?.name ?? actor.id }, draft);
+  if (templateId) revalidatePath(`/admin/templates/${templateId}/edit`);
 }
 
 export async function inviteAssociateAction(input: {

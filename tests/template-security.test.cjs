@@ -61,11 +61,11 @@ test("placeholders survive saving and substituted body values are HTML escaped",
   assert.equal(renderTemplate({ subject: "safe\r\nBcc: injected", bodyHtml: "" }, {}).subject, "safeBcc: injected");
 });
 
-test("both template previews use empty sandboxed srcDoc iframes", () => {
-  for (const file of ["TemplateEditForm.tsx", "TemplateForm.tsx"]) {
+test("the template preview uses an empty sandboxed srcDoc iframe", () => {
+  for (const file of ["TemplateEditor.tsx"]) {
     const source = fs.readFileSync(path.join(__dirname, "../components", file), "utf8");
     assert.match(source, /sandbox=""/);
-    assert.match(source, /srcDoc=\{renderedPreview\.bodyHtml\}/);
+    assert.match(source, /srcDoc=\{rendered\.bodyHtml\}/);
     assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
   }
 });

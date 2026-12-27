@@ -4,22 +4,30 @@ import type { EmailCategory, EmailAudience, Prisma } from "@prisma/client";
 import { sanitizeTemplateHtml, type EmailTemplateWithDefault } from "@/lib/template-utils";
 
 export type { EmailTemplateWithDefault };
-export { PLACEHOLDER_TOKENS, MOCK_PREVIEW_CONTEXT, renderTemplate } from "@/lib/template-utils";
+export { renderTemplate } from "@/lib/template-utils";
 
 import { ALL_CATEGORIES } from "@/lib/template-utils";
 import type { EmailCategoryTuple } from "@/lib/template-utils";
+import { EMAIL_TYPES, variesByAudience } from "@/lib/email-fields";
 
 export const CATEGORIES_BY_VALUE = new Map<string, EmailCategoryTuple>(
   ALL_CATEGORIES.map((c) => [c.value, c])
 );
 
+/** One key per live slot: audience only matters where the sender uses it. */
+function slotKey(category: string, audience: string): string {
+  return variesByAudience(category) ? `${category}/${audience}` : category;
+}
+
 async function listActiveByScope(projectId: string | null): Promise<Map<string, Prisma.EmailTemplateGetPayload<{}>>> {
   const rows = await db.emailTemplate.findMany({
     where: { projectId, isActive: true },
+    orderBy: { version: "asc" },
   });
-  return new Map(rows.map((r) => [r.category, r]));
+  return new Map(rows.map((r) => [slotKey(r.category, r.audience), r]));
 }
 
+/** Every email the app sends from a template, one row per audience it differs by. */
 export async function listTemplates(projectId?: string): Promise<EmailTemplateWithDefault[]> {
   const scopeMap = projectId
     ? await listActiveByScope(projectId)
@@ -27,9 +35,10 @@ export async function listTemplates(projectId?: string): Promise<EmailTemplateWi
   const globalMap = await listActiveByScope(null);
 
   const result: EmailTemplateWithDefault[] = [];
-  for (const cat of ALL_CATEGORIES) {
-    const local = scopeMap.get(cat.value);
-    const global = globalMap.get(cat.value);
+  const slots = EMAIL_TYPES.flatMap((type) => type.audiences.map((audience) => ({ category: type.category, audience })));
+  for (const { category, audience } of slots) {
+    const local = scopeMap.get(slotKey(category, audience));
+    const global = globalMap.get(slotKey(category, audience));
     if (local) {
       result.push({ ...local, isGlobalDefault: false });
     } else if (global) {
@@ -37,8 +46,8 @@ export async function listTemplates(projectId?: string): Promise<EmailTemplateWi
     } else {
       result.push({
         id: "",
-        category: cat.value as EmailCategory,
-        audience: cat.defaultAudience as EmailAudience,
+        category: category as EmailCategory,
+        audience,
         projectId: projectId ?? null,
         subject: "",
         bodyHtml: "",
@@ -55,9 +64,13 @@ export async function listTemplates(projectId?: string): Promise<EmailTemplateWi
 
 export async function getTemplateHistory(
   category: EmailCategory,
+  audience: EmailAudience,
   projectId?: string
 ): Promise<Prisma.EmailTemplateGetPayload<{}>[]> {
-  const where: Prisma.EmailTemplateWhereInput = { category };
+  const where: Prisma.EmailTemplateWhereInput = {
+    category,
+    ...(variesByAudience(category) ? { audience } : {}),
+  };
   if (projectId !== undefined) {
     where.projectId = projectId;
   } else {
@@ -118,6 +131,7 @@ export async function getActiveTemplateByAudience(
   return globalTemplate;
 }
 
+/** Saves a new live version. Saving what is already live changes nothing. */
 export async function createTemplateVersion(input: {
   category: EmailCategory;
   audience: EmailAudience;
@@ -126,23 +140,34 @@ export async function createTemplateVersion(input: {
   bodyHtml: string;
   actor?: { id: string; name: string };
 }): Promise<Prisma.EmailTemplateGetPayload<{}>> {
-  const result = await db.$transaction(async (tx) => {
+  const bodyHtml = sanitizeTemplateHtml(input.bodyHtml);
+  const { template: result, unchanged } = await db.$transaction(async (tx) => {
+    // The rows this save replaces. Without the audience, saving the admin
+    // confirmation would retire the participant's and stop those emails.
+    const replaced: Prisma.EmailTemplateWhereInput = {
+      category: input.category,
+      projectId: input.projectId ?? null,
+      isActive: true,
+      ...(variesByAudience(input.category) ? { audience: input.audience } : {}),
+    };
     const currentActive = await tx.emailTemplate.findFirst({
-      where: {
-        category: input.category,
-        projectId: input.projectId ?? null,
-        isActive: true,
-      },
+      where: replaced,
       orderBy: { version: "desc" },
     });
+
+    if (
+      currentActive &&
+      currentActive.audience === input.audience &&
+      currentActive.subject === input.subject &&
+      (currentActive.bodyHtml === input.bodyHtml || currentActive.bodyHtml === bodyHtml)
+    ) {
+      return { template: currentActive, unchanged: true };
+    }
 
     const nextVersion = currentActive ? currentActive.version + 1 : 1;
 
     if (currentActive) {
-      await tx.emailTemplate.update({
-        where: { id: currentActive.id },
-        data: { isActive: false },
-      });
+      await tx.emailTemplate.updateMany({ where: replaced, data: { isActive: false } });
     }
 
     const created = await tx.emailTemplate.create({
@@ -151,14 +176,15 @@ export async function createTemplateVersion(input: {
         audience: input.audience,
         projectId: input.projectId ?? null,
         subject: input.subject,
-        bodyHtml: sanitizeTemplateHtml(input.bodyHtml),
+        bodyHtml,
         version: nextVersion,
         isActive: true,
       },
     });
 
-    return created;
+    return { template: created, unchanged: false };
   });
+  if (unchanged) return result;
 
   // Audit: non-blocking, outside transaction
   recordAudit({
