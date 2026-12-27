@@ -6,6 +6,8 @@ import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { createProjectAction, updateProjectAction, inviteAssociateAction, setProjectCertificationRequirementsAction } from "@/lib/actions";
 import type { Project } from "@/lib/slotHelpers";
 import { OwnerGraphStatus } from "@/components/OwnerGraphStatus";
+import ProjectBadge from "@/components/ProjectBadge";
+import { LOGO_INITIALS_ERROR, LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
 import AdminCertificationsEditor from "@/components/AdminCertificationsEditor";
 
 const STATUS_OPTIONS: {
@@ -229,6 +231,8 @@ export default function ProjectForm({
     const errs: ValidationErrors = {};
     if (!data.name.trim()) errs.name = "Name is required.";
     if (!data.company.trim()) errs.company = "Company is required.";
+    const initialsError = logoInitialsError(data.logoInitial, initialProject?.branding.logoInitial);
+    if (initialsError) errs.logoInitial = initialsError;
     if (!data.timezone.trim()) errs.timezone = "Timezone is required.";
     if (data.dailyEnd <= data.dailyStart) errs.dailyEnd = "End time must be after start time.";
     if (data.durationMinutes < 5 || data.durationMinutes > 480) errs.durationMinutes = "Must be 5–480 minutes.";
@@ -243,13 +247,16 @@ export default function ProjectForm({
     return errs;
   }
 
+  // A blank field uses the first two letters of the company name.
+  const logoInitials = data.logoInitial.trim() ? data.logoInitial : data.company.slice(0, 2).toUpperCase();
+
   async function handleSave() {
     const errs = validate();
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     const branding = {
-      logoInitial: data.logoInitial || data.company.slice(0, 2).toUpperCase(),
+      logoInitial: logoInitials,
       primaryColor: data.primaryColor,
       senderName: data.senderName || data.company,
     };
@@ -302,10 +309,11 @@ export default function ProjectForm({
             router.push("/admin/projects");
           }
         } else {
-          setSaveError(result.reason === "unauthorized" ? "You do not have permission to edit this project." : "Failed to save project.");
+          setSaveError(result.reason === "unauthorized" ? "You do not have permission to edit this project." : result.reason === LOGO_INITIALS_ERROR ? LOGO_INITIALS_ERROR : "Failed to save project.");
         }
       } else {
-        await createProjectAction(formPayload);
+        const result = await createProjectAction(formPayload);
+        if (result && !result.ok) setSaveError(result.reason);
       }
     } catch {
       setSaveError("Failed to save project. Please try again.");
@@ -349,14 +357,26 @@ export default function ProjectForm({
             />
           </div>
           <div>
-            <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Logo initial</label>
-            <input
-              value={data.logoInitial}
-              onChange={(e) => update("logoInitial", e.target.value)}
-              className="w-full mt-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
-              placeholder="CC"
-              maxLength={2}
-            />
+            <label htmlFor="logo-initials" className="text-xs font-medium text-gray-500 dark:text-gray-400">Logo initials</label>
+            <div className="flex items-start gap-3 mt-1">
+              <div className="flex-1 min-w-0">
+                <input
+                  id="logo-initials"
+                  value={data.logoInitial}
+                  onChange={(e) => update("logoInitial", e.target.value)}
+                  className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
+                  placeholder="CC"
+                  maxLength={LOGO_INITIALS_MAX}
+                  aria-invalid={errors.logoInitial ? true : undefined}
+                  aria-describedby={errors.logoInitial ? "logo-initials-hint logo-initials-error" : "logo-initials-hint"}
+                />
+                <p id="logo-initials-hint" className="text-xs text-gray-500 mt-1 dark:text-gray-400">
+                  Up to {LOGO_INITIALS_MAX} characters. Leave blank to use the company name.
+                </p>
+                {errors.logoInitial && <p id="logo-initials-error" className="text-xs text-red-600 mt-1 dark:text-red-300">{errors.logoInitial}</p>}
+              </div>
+              <ProjectBadge initials={logoInitials} color={data.primaryColor} />
+            </div>
           </div>
           <div>
             <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Brand color</label>
@@ -700,11 +720,11 @@ export default function ProjectForm({
         </div>
       </div>
 
-      {/* Assignment mode */}
+      {/* How interviewers are chosen */}
       <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">
-        <h2 className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">Admin assignment</h2>
+        <h2 className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">How interviewers are chosen</h2>
         <p className="text-xs text-gray-500 mb-4 dark:text-gray-400">
-          How the interviewer is chosen when a participant books a session. Automatic assigns the least-loaded eligible associate. Participant choice lets the participant pick their interviewer from a list.
+          This applies when a participant books a session. Automatic assigns the least-loaded eligible associate. Participant choice lets the participant pick their interviewer from a list.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {(
@@ -782,9 +802,12 @@ export default function ProjectForm({
         )}
       </div>
 
-      {/* Admin assignment */}
+      {/* Project team */}
       <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">
-        <h2 className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">Admin assignment</h2>
+        <h2 className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">Project team</h2>
+        <p className="text-xs text-gray-500 mb-4 dark:text-gray-400">
+          Choose the people who can take sessions for this project.
+        </p>
         {requiredCertIds.length > 0 && (
           <p className="text-xs text-gray-500 mb-4 dark:text-gray-400">
             Associates shown first hold all selected required certifications. Others remain selectable below.

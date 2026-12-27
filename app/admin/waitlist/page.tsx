@@ -16,7 +16,7 @@ export default async function AdminWaitlistPage({
   const role = (session?.user as any)?.role;
   const ownerId = role === "org_owner" ? undefined : session?.user?.id;
   const projects = await listProjects(ownerId);
-  const projectId = spProjectId ?? projects[0]?.id ?? "";
+  const projectId = (projects.find((p) => p.id === spProjectId) ?? projects[0])?.id ?? "";
   const entries = projectId ? await listWaitlistForProject(projectId) : [];
 
   return (

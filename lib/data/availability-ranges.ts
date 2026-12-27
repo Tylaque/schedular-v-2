@@ -166,6 +166,7 @@ export async function getTeamAvailability(
 ): Promise<TeamAvailabilityResult[]> {
   const where: Prisma.AdminWhereInput = {};
   const projectWhere: Prisma.ProjectWhereInput = {};
+  if (scopeToOwnerId || filters.projectId) projectWhere.deletedAt = null;
   if (scopeToOwnerId) {
     projectWhere.ownerId = scopeToOwnerId;
   } else if (!filters.projectId) {
@@ -192,7 +193,7 @@ export async function getTeamAvailability(
       id: true,
       name: true,
       projectAssignments: {
-        where: { project: scopeToOwnerId ? { ownerId: scopeToOwnerId } : {} },
+        where: { project: { deletedAt: null, ...(scopeToOwnerId ? { ownerId: scopeToOwnerId } : {}) } },
         select: { project: { select: { name: true, id: true } } },
         orderBy: { createdAt: "asc" },
       },
@@ -251,7 +252,7 @@ export async function getTeamAvailabilityWithCapacity(
   const adminProjectRows = await db.projectAdmin.findMany({
     where: {
       adminId: { in: adminIds },
-      project: scopeToOwnerId ? { ownerId: scopeToOwnerId } : {},
+      project: { deletedAt: null, ...(scopeToOwnerId ? { ownerId: scopeToOwnerId } : {}) },
     },
     select: {
       adminId: true,

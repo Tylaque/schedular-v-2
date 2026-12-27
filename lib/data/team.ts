@@ -21,8 +21,8 @@ export async function listTeamMembers(): Promise<TeamMember[]> {
     where: { id: { notIn: DEMO_STAFF_IDS } },
     orderBy: { name: "asc" },
     include: {
-      ownedProjects: { select: { name: true } },
-      projectAssignments: { select: { project: { select: { name: true } } } },
+      ownedProjects: { where: { deletedAt: null }, select: { name: true } },
+      projectAssignments: { where: { project: { deletedAt: null } }, select: { project: { select: { name: true } } } },
     },
   });
 

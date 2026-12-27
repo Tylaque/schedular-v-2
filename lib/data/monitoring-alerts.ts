@@ -65,12 +65,12 @@ export async function sendIntegrationFailureAlert(input: {
     return;
   }
 
-  const project = await db.project.findUnique({
-    where: { id: input.projectId },
+  const project = await db.project.findFirst({
+    where: { id: input.projectId, deletedAt: null },
     select: { id: true, ownerId: true, name: true, company: true },
   });
   if (!project?.ownerId) {
-    log("warn", "integration", "No project owner — cannot send alert", { projectId: input.projectId });
+    log("warn", "integration", "No project owner, or project deleted — cannot send alert", { projectId: input.projectId });
     return;
   }
 

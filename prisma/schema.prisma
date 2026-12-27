@@ -266,6 +266,8 @@ model Project {
   assignmentMode            AssignmentMode @default(AUTO)
   defaultSessionTypeId      String?
   defaultSessionType        SessionType?   @relation(fields: [defaultSessionTypeId], references: [id], onDelete: SetNull)
+  deletedAt                 DateTime?
+  deletedBy                 String?
   createdAt                 DateTime       @default(now())
   updatedAt                 DateTime       @updatedAt
 }
@@ -495,6 +497,8 @@ enum AuditAction {
   session_type_created
   session_type_updated
   session_type_deleted
+  project_deleted
+  project_restored
 }
 
 model AuditLog {

@@ -19,8 +19,8 @@ import { verifyManageToken } from "@/lib/manage-token";
 const PIN_FROM = process.env.EMAIL_FROM ?? "Scheduler <onboarding@resend.dev>";
 
 async function getBookingWithProject(bookingId: string) {
-  return db.booking.findUnique({
-    where: { id: bookingId },
+  return db.booking.findFirst({
+    where: { id: bookingId, project: { deletedAt: null } },
     select: { id: true, adminId: true, projectId: true, dateKey: true, time: true, participantEmail: true, project: { select: { timezone: true, selfServiceWindowHours: true } } },
   });
 }
@@ -73,8 +73,8 @@ export async function requestManagePin(
     return { sent: false, error: "Too many attempts. Please try again later." };
   }
 
-  const booking = await db.booking.findUnique({
-    where: { id: bookingId },
+  const booking = await db.booking.findFirst({
+    where: { id: bookingId, project: { deletedAt: null } },
     select: {
       participantEmail: true,
       participantName: true,
@@ -144,8 +144,8 @@ export async function verifyManagePin(
     return { verified: false, error: "Too many attempts. Please try again later." };
   }
 
-  const booking = await db.booking.findUnique({
-    where: { id: bookingId },
+  const booking = await db.booking.findFirst({
+    where: { id: bookingId, project: { deletedAt: null } },
     select: { participantEmail: true },
   });
   if (!booking) {

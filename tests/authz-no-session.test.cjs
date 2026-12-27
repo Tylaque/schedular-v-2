@@ -49,6 +49,9 @@ const cases = [
   ["syncZoomPoolAction", () => actions.syncZoomPoolAction()],
   ["getZoomPoolStatusAction", () => actions.getZoomPoolStatusAction()],
   ["updateNotificationPreferencesAction", () => actions.updateNotificationPreferencesAction(true)],
+  ["previewProjectDeletionAction", () => actions.previewProjectDeletionAction("project")],
+  ["deleteProjectAction", () => actions.deleteProjectAction("project", "Name")],
+  ["restoreProjectAction", () => actions.restoreProjectAction("project")],
   ["getManageLinkAction", () => actions.getManageLinkAction("booking")],
 ];
 

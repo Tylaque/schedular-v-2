@@ -16,6 +16,7 @@ const actionFiles = {
     "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction", "reactivateSessionTypeAction",
     "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction", "syncZoomPoolAction",
     "getZoomPoolStatusAction", "updateNotificationPreferencesAction", "getFilteredAvailabilityAction", "getManageLinkAction",
+    "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction",
   ],
   "app/manage/[bookingId]/actions.ts": ["requestManagePin", "verifyManagePin", "participantCancelAction", "participantRescheduleAction"],
 };
@@ -38,6 +39,7 @@ const roleActions = new Set([
   "setAdminCertificationsAction", "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction",
   "reactivateSessionTypeAction", "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction",
   "syncZoomPoolAction", "getZoomPoolStatusAction",
+  "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction",
 ]);
 const projectActions = new Set([
   "updateProjectAction", "saveTemplateAction", "cancelBookingAction", "markBookingCompletedAction",
@@ -141,7 +143,7 @@ test("matrix registry covers every use-server export and every route handler", (
     return [key, policy];
   }));
   assert.ok([...classes.values()].every((value) => ["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].includes(value)));
-  assert.equal(classes.size, 70);
+  assert.equal(classes.size, 73);
   const counts = Object.fromEntries(["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].map((kind) => [kind, [...classes.values()].filter((value) => value === kind).length]));
   console.log("RAW coverage inventory:", JSON.stringify({
     actionFiles: Object.keys(actionFiles).length,
