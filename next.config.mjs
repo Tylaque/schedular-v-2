@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Load exceljs from node_modules at runtime: bundling it fails on an optional
+  // AWS dependency of unzipper that this app never uses.
+  serverExternalPackages: ["exceljs"],
   images: {
     unoptimized: true,
   },
