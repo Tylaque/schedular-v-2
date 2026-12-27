@@ -11,3 +11,8 @@ export function requireAzureTenantId(value: string | undefined): string {
 export function azureTenantIssuer(tenantId: string): string {
   return `https://login.microsoftonline.com/${requireAzureTenantId(tenantId)}/v2.0`;
 }
+
+/** Token endpoint for our own tenant. A single-tenant app cannot use /common. */
+export function azureTokenEndpoint(tenantId: string | undefined): string {
+  return `https://login.microsoftonline.com/${requireAzureTenantId(tenantId)}/oauth2/v2.0/token`;
+}
