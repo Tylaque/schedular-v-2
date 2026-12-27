@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { getValidGraphAccessToken } from "@/lib/graph/tokens";
+import { zonedTimeToInstant } from "@/lib/timezone";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
@@ -21,21 +22,22 @@ export interface BookingMeetingInfo {
   adminId: string;
   dateKey: string;
   time: string;
+  /** The project's IANA timezone; dateKey and time are local to it. */
+  timezone: string;
+  durationMinutes: number;
   calendarEventId?: string;
 }
 
-function toMeetingDateTime(dateKey: string, time: string): string {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  const d = new Date(Date.UTC(year, month - 1, day, hour, minute));
-  return d.toISOString();
+/** Start and end in UTC for Microsoft, or null if the timezone or time is invalid. */
+function meetingTimes(booking: BookingMeetingInfo): { start: string; end: string } | null {
+  const start = zonedTimeToInstant(booking.dateKey, booking.time, booking.timezone);
+  if (!start) return null;
+  const end = new Date(start.getTime() + booking.durationMinutes * 60000);
+  return { start: start.toISOString(), end: end.toISOString() };
 }
 
-function toMeetingEndDateTime(dateKey: string, time: string): string {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  const d = new Date(Date.UTC(year, month - 1, day, hour, minute + 30));
-  return d.toISOString();
+function invalidTimeDetail(booking: BookingMeetingInfo): string {
+  return `Could not work out the session time: check the project's timezone ("${booking.timezone}")`;
 }
 
 export async function createMeetingEvent(
@@ -58,8 +60,9 @@ export async function createMeetingEvent(
     return { error: "insufficient_permissions", detail: "No valid Microsoft Graph token available" };
   }
 
-  const start = toMeetingDateTime(booking.dateKey, booking.time);
-  const end = toMeetingEndDateTime(booking.dateKey, booking.time);
+  const times = meetingTimes(booking);
+  if (!times) return { error: "unknown", detail: invalidTimeDetail(booking) };
+  const { start, end } = times;
 
   try {
     const meetingRes = await fetch(`${GRAPH_BASE}/me/onlineMeetings`, {
@@ -121,15 +124,19 @@ export async function createMeetingEvent(
     });
 
     let calendarEventId: string | undefined;
+    // The calendar invite has its own Teams meeting. Save that link, so the
+    // booking page and emails lead to the same meeting as the invite.
+    let joinUrl: string | undefined = meeting.joinWebUrl ?? meeting.joinUrl;
     if (eventRes.ok) {
       const event = await eventRes.json();
       calendarEventId = event.id;
+      joinUrl = event.onlineMeeting?.joinUrl ?? joinUrl;
     }
 
     return {
       teamsMeetingId: meeting.id,
       calendarEventId,
-      joinUrl: meeting.joinUrl,
+      joinUrl,
     };
   } catch (err: any) {
     return { error: "unknown", detail: err?.message ?? String(err) };
@@ -171,8 +178,9 @@ export async function updateMeetingEventTime(
   const accessToken = await getValidGraphAccessToken(ownerId);
   if (!accessToken) return { error: "insufficient_permissions" };
 
-  const start = toMeetingDateTime(booking.dateKey, booking.time);
-  const end = toMeetingEndDateTime(booking.dateKey, booking.time);
+  const times = meetingTimes(booking);
+  if (!times) return { error: "unknown", detail: invalidTimeDetail(booking) };
+  const { start, end } = times;
 
   try {
     const eventId = booking.calendarEventId;

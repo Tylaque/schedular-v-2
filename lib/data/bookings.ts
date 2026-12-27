@@ -832,7 +832,7 @@ export async function rescheduleBookingTime(
 ): Promise<RescheduleResult> {
   const original = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true, teamsMeetingId: true, calendarEventId: true, zoomMeetingId: true, meetingPlatform: true, zoomAccountId: true },
+    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true, teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true, calendarEventId: true, zoomMeetingId: true, meetingPlatform: true, zoomAccountId: true },
   });
   if (!original) return { ok: false, reason: "not_found" };
   if (original.status !== "confirmed") return { ok: false, reason: "already_resolved" };
@@ -888,6 +888,15 @@ export async function rescheduleBookingTime(
           rescheduledFromId: original.id,
           ...(original.calendarEventId
             ? { calendarEventId: original.calendarEventId }
+            : {}),
+          // Same Teams meeting, new time: keep its link, and its id so a later
+          // reschedule or cancellation still reaches it.
+          ...(original.teamsMeetingId
+            ? {
+                teamsMeetingId: original.teamsMeetingId,
+                teamsJoinUrl: original.teamsJoinUrl,
+                teamsProvisionStatus: original.teamsProvisionStatus,
+              }
             : {}),
           ...(original.meetingPlatform
             ? {
