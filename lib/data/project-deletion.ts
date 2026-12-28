@@ -145,6 +145,10 @@ export async function restoreProject(
   });
 }
 
+export async function countDeletedProjects(): Promise<number> {
+  return db.project.count({ where: { deletedAt: { not: null } } });
+}
+
 export async function listDeletedProjects() {
   const projects = await db.project.findMany({
     where: { deletedAt: { not: null } },

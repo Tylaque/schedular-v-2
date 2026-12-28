@@ -19,14 +19,15 @@ const project = {
   branding: { logoInitial: "SI", primaryColor: "#4338CA", senderName: "T" },
 };
 
-function render(canDelete) {
+function page(canDelete, deletedCount = 0) {
   const list = React.createElement(ProjectsClient, {
-    projects: [project], editableProjectIds: ["p1"], canDelete,
+    projects: [project], editableProjectIds: ["p1"], canDelete, deletedCount,
     ownerStatusMap: new Map(), zoomPoolConfigured: false,
   });
-  const html = renderToStaticMarkup(list);
-  return html.match(/<article[\s\S]*<\/article>/)[0];
+  return renderToStaticMarkup(list);
 }
+
+const render = (canDelete) => page(canDelete).match(/<article[\s\S]*<\/article>/)[0];
 
 test("the owner's card has one link and a labelled trash icon, with no Edit or Delete text", () => {
   const card = render(true);
@@ -43,4 +44,10 @@ test("anyone else's card still opens the project but has no trash icon", () => {
   const card = render(false);
   assert.match(card, /href="\/admin\/projects\/spring-interviews\/edit"/);
   assert.doesNotMatch(card, /<button|Delete project/);
+});
+
+test("the Deleted button shows its count to the owner only, and hides at zero", () => {
+  assert.match(page(true, 2), /href="\/admin\/projects\/deleted"[^>]*>Deleted<span[^>]*>2<\/span>/);
+  assert.doesNotMatch(page(true, 0), /projects\/deleted/);
+  assert.doesNotMatch(page(false, 2), /projects\/deleted/);
 });

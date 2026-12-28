@@ -16,11 +16,13 @@ import {
   metaTextStyle,
   primaryButton,
   primaryButtonHover,
+  secondaryButton,
   statusChip,
   statusDot,
 } from "@/lib/design-tokens";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import ProjectBadge from "@/components/ProjectBadge";
+import CountPill from "@/components/shared/CountPill";
 import { PlatformChip } from "@/components/shared/PlatformChip";
 import type { PlatformKey } from "@/components/shared/PlatformChip";
 
@@ -63,9 +65,23 @@ function NewProjectButton() {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={hover ? { ...primaryButton, ...primaryButtonHover } : primaryButton}
-      className="shrink-0"
+      className="shrink-0 min-h-[44px]"
     >
       New project
+    </Link>
+  );
+}
+
+function DeletedProjectsButton({ count }: { count: number }) {
+  return (
+    <Link
+      href="/admin/projects/deleted"
+      aria-label={`Deleted projects (${count})`}
+      style={{ ...secondaryButton, gap: 8 }}
+      className="dt-btn-secondary shrink-0 min-h-[44px]"
+    >
+      Deleted
+      <CountPill count={count} />
     </Link>
   );
 }
@@ -194,12 +210,14 @@ export default function ProjectsClient({
   projects,
   editableProjectIds,
   canDelete,
+  deletedCount,
   ownerStatusMap,
   zoomPoolConfigured,
 }: {
   projects: ProjectWithAdmins[];
   editableProjectIds: string[];
   canDelete: boolean;
+  deletedCount: number;
   ownerStatusMap: Map<string, OwnerStatus>;
   zoomPoolConfigured: boolean;
 }) {
@@ -229,38 +247,16 @@ export default function ProjectsClient({
         <div>
           <h1 className="flex items-center gap-2 dt-text-primary" style={{ ...pageTitleStyle, color: undefined }}>
             Projects
-            {projects.length > 0 && (
-              <span
-                className="dt-pill"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  minWidth: 24,
-                  height: 24,
-                  padding: "0 8px",
-                  borderRadius: 999,
-                  fontSize: designTokens.type.caption.size,
-                  fontWeight: designTokens.type.caption.weight,
-                }}
-              >
-                {projects.length}
-              </span>
-            )}
+            {projects.length > 0 && <CountPill count={projects.length} />}
           </h1>
           <p className="mt-1 dt-text-secondary" style={{ ...pageSubtitleStyle, color: undefined }}>
             Manage your scheduling projects.
           </p>
-          {canDelete && (
-            <Link
-              href="/admin/projects/deleted"
-              className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-600 underline underline-offset-2 hover:text-brand-700 dark:text-gray-200 dark:hover:text-white"
-            >
-              Deleted projects
-            </Link>
-          )}
         </div>
-        <NewProjectButton />
+        <div className="flex items-center gap-3">
+          {canDelete && deletedCount > 0 && <DeletedProjectsButton count={deletedCount} />}
+          <NewProjectButton />
+        </div>
       </div>
 
       <p

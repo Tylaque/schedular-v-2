@@ -60,6 +60,24 @@ body {
   box-shadow: var(--dt-focus-ring);
 }
 
+.dt-btn-secondary {
+  background: var(--dt-card-bg);
+  border: 1px solid var(--dt-card-border);
+  color: var(--dt-text-secondary);
+  transition: background-color var(--dt-motion), color var(--dt-motion);
+}
+.dt-btn-secondary:hover:not(:disabled) {
+  background: var(--dt-card-bg-hover);
+  color: var(--dt-text-primary);
+}
+.dark .dt-btn-secondary {
+  --dt-card-bg: var(--dt-card-bg-dark);
+  --dt-card-bg-hover: var(--dt-card-bg-hover-dark);
+  --dt-card-border: var(--dt-card-border-hover-dark);
+  --dt-text-primary: var(--dt-text-primary-dark);
+  --dt-text-secondary: var(--dt-text-secondary-dark);
+}
+
 /* Dark mode for the redesigned screens.
    The app's dark mode is a `.dark` class on <html> (ThemeProvider toggles
    it; other screens use Tailwind `dark:` variants off that class). These

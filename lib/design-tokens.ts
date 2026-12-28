@@ -368,6 +368,15 @@ export const primaryButtonHover: CSSProperties = {
   backgroundColor: designTokens.color.brand[600],
 };
 
+// Colours come from the .dt-btn-secondary class so dark mode works.
+export const secondaryButton: CSSProperties = {
+  ...primaryButton,
+  backgroundColor: undefined,
+  color: undefined,
+  border: undefined,
+  padding: "9px 16px", // the border makes up the difference
+};
+
 export const cardTitleStyle: CSSProperties = {
   fontSize: designTokens.type.cardTitle.size,
   fontWeight: designTokens.type.cardTitle.weight,

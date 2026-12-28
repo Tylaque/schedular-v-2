@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { auth } from "@/auth";
 import { canManageProject, isOrgOwner } from "@/lib/authz";
 import { listProjects } from "@/lib/data/projects";
+import { countDeletedProjects } from "@/lib/data/project-deletion";
 import { getOwnerGraphStatus } from "@/lib/graph/tokens";
 import { zoomPoolConfigured } from "@/lib/zoom/client";
 import ProjectsClient from "@/components/ProjectsClient";
@@ -13,7 +14,11 @@ async function ProjectsList() {
   const session = await auth();
   const role = (session?.user as any)?.role;
   const ownerId = role === "org_owner" ? undefined : session?.user?.id;
-  const projects = await listProjects(ownerId);
+  const canDelete = isOrgOwner(role);
+  const [projects, deletedCount] = await Promise.all([
+    listProjects(ownerId),
+    canDelete ? countDeletedProjects() : 0,
+  ]);
 
   const userId = session?.user?.id;
   const editableProjectIds = userId
@@ -31,7 +36,8 @@ async function ProjectsList() {
     <ProjectsClient
       projects={projects}
       editableProjectIds={editableProjectIds}
-      canDelete={isOrgOwner(role)}
+      canDelete={canDelete}
+      deletedCount={deletedCount}
       ownerStatusMap={ownerStatusMap}
       zoomPoolConfigured={zoomPoolConfigured()}
     />
