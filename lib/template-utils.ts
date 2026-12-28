@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import sanitizeHtml from "sanitize-html";
+import { unlinkedName } from "@/lib/participant-name";
 
 const TEMPLATE_ALLOWED_TAGS = ["div", "h1", "p", "strong", "a", "br", "img", "em", "ul", "li"];
 const SAFE_CSS_VALUE = /^(?!.*(?:url\s*\(|expression|javascript|@import|\\|[<>])).{1,120}$/i;
@@ -98,8 +99,12 @@ function labelTime(text: string, context: Record<string, string>): string {
 
 export function renderTemplate(
   template: { subject: string; bodyHtml: string },
-  context: Record<string, string>
+  values: Record<string, string>
 ): { subject: string; bodyHtml: string } {
+  // Participants type their own name, and anyone can book.
+  const context = values.participant_name
+    ? { ...values, participant_name: unlinkedName(values.participant_name) }
+    : values;
   let subject = template.subject;
   let bodyHtml = template.bodyHtml;
 
@@ -108,8 +113,8 @@ export function renderTemplate(
 
   for (const key of Object.keys(context)) {
     const re = new RegExp(`\\{\\{${key}\\}\\}`, "g");
-    subject = subject.replace(re, context[key].replace(/[\r\n\u0000-\u001f\u007f]/g, ""));
-    bodyHtml = bodyHtml.replace(re, escapeHtml(context[key]));
+    subject = subject.replace(re, () => context[key].replace(/[\r\n\u0000-\u001f\u007f]/g, ""));
+    bodyHtml = bodyHtml.replace(re, () => escapeHtml(context[key]));
   }
   subject = subject.replace(/[\r\n\u0000-\u001f\u007f]/g, "");
   return { subject, bodyHtml: sanitizeTemplateHtml(bodyHtml) };

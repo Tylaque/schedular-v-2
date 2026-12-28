@@ -291,7 +291,7 @@ export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: numb
       participantName: entry.name,
       participantEmail: entry.email,
       participantTimezone: timezone && isValidTimeZone(timezone) ? timezone : entry.timezone,
-    });
+    }, { noEmailLimit: true });
   } catch (error) {
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "offered" } });
     throw error;

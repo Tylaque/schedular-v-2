@@ -27,6 +27,7 @@ import {
   createInvite, createSeparateMeeting, deleteInvite, deleteSeparateMeeting, updateInvite,
   type BookingMeetingInfo, type GraphFailure,
 } from "@/lib/graph/client";
+import { unlinkedName } from "@/lib/participant-name";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolConfigured } from "@/lib/zoom/client";
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
@@ -181,7 +182,7 @@ async function inviteInfo(
   booking: { id: string; participantName: string; participantEmail: string; adminId: string; dateKey: string; time: string },
 ): Promise<BookingMeetingInfo> {
   return {
-    participantName: booking.participantName,
+    participantName: unlinkedName(booking.participantName),
     participantEmail: booking.participantEmail,
     adminId: booking.adminId,
     dateKey: booking.dateKey,
@@ -400,7 +401,7 @@ async function createMeeting(projectId: string, bookingId: string): Promise<void
     const start = bookingToUtcISO(booking.dateKey, booking.time, project.timezone);
     const created = await createZoomMeeting({
       zoomUserId: claim.account.zoomUserId,
-      topic: `Booking: ${booking.participantName}`,
+      topic: `Booking: ${unlinkedName(booking.participantName)}`,
       startTime: start,
       durationMinutes: project.durationMinutes,
     });

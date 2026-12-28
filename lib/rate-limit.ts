@@ -18,6 +18,11 @@ export function normalizeRateLimitEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** jane+anything@example.com reaches the same inbox as Jane@example.com. */
+export function inboxOf(email: string): string {
+  return normalizeRateLimitEmail(email).replace(/\+[^@]*(?=@)/, "");
+}
+
 /** Check the independent source-IP and normalized-account buckets. */
 export function checkRateLimitForIpAndAccount(
   action: string,

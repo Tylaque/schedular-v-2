@@ -42,6 +42,7 @@ import { addParticipant, sendParticipantInvitationsForProject, removeParticipant
 import { reassignBookingAdmin } from "@/lib/data/bookings";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { recordAudit } from "@/lib/data/audit";
+import { isValidParticipant, nameHasAddress } from "@/lib/participant-name";
 import {
   createCertification,
   updateCertification,
@@ -140,10 +141,19 @@ export async function createProjectAction(formData: {
   redirect("/admin/projects");
 }
 
-function isValidBookingParticipant(name: unknown, email: unknown): name is string {
-  return typeof name === "string" && name.length > 0 && name.length <= 200 && !/[<>]/.test(name) &&
-    typeof email === "string" && email.length <= 254 &&
-    /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email);
+function participantProblem(name: string, email: string): "check_details" | "name_has_address" | null {
+  if (!isValidParticipant(name, email)) return "check_details";
+  return nameHasAddress(name) ? "name_has_address" : null;
+}
+
+/** Someone from the team, signed in. The public booking limits don't apply to them. */
+async function isTeamMember(): Promise<boolean> {
+  return (await requireActiveSession(() => null)) !== null;
+}
+
+/** High enough for a whole office or classroom, which share one address, to book together. */
+async function networkLimitReached(action: "booking" | "waitlist"): Promise<boolean> {
+  return !checkRateLimit(`${action}:${getClientIp(await headers())}`, 30, 15 * 60 * 1000);
 }
 
 export async function confirmBookingAction(input: {
@@ -158,11 +168,11 @@ export async function confirmBookingAction(input: {
   participantTimezone?: string;
 }): Promise<
   | { ok: true; adminName: string | null; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" }
 > {
-  if (!input.projectId || !isValidBookingParticipant(input.participantName, input.participantEmail)) {
-    return { ok: false, reason: "slot_full" };
-  }
+  if (!input.projectId) return { ok: false, reason: "project_unavailable" };
+  const problem = participantProblem(input.participantName, input.participantEmail);
+  if (problem) return { ok: false, reason: problem };
   if (input.participantId) {
     const participant = await db.participant.findUnique({
       where: { id: input.participantId },
@@ -177,13 +187,10 @@ export async function confirmBookingAction(input: {
     }
   }
 
-  const hdrs = await headers();
-  const ip = getClientIp(hdrs);
-  if (!checkRateLimit(`booking:${ip}`, 5, 15 * 60 * 1000)) {
-    return { ok: false, reason: "rate_limited" };
-  }
+  const team = await isTeamMember();
+  if (!team && (await networkLimitReached("booking"))) return { ok: false, reason: "rate_limited" };
 
-  const result = await createBooking(input);
+  const result = await createBooking(input, { noEmailLimit: team });
   if (result.ok) {
     if (input.participantId) {
       updateParticipantStatus(input.participantId, "booked").catch(() => {});
@@ -427,11 +434,9 @@ export async function joinWaitlistAction(input: {
     throw new Error("Missing required fields");
   }
 
-  const hdrs = await headers();
-  const ip = getClientIp(hdrs);
-  if (!checkRateLimit(`waitlist:${ip}`, 5, 15 * 60 * 1000)) {
-    throw new Error("Too many requests. Please try again later.");
-  }
+  const problem = participantProblem(input.name, input.email);
+  if (problem) return { ok: false as const, reason: problem };
+  if (!(await isTeamMember()) && (await networkLimitReached("waitlist"))) return { ok: false as const, reason: "rate_limited" as const };
 
   const joined = await joinWaitlist(input);
   if (!joined.ok) return joined;

@@ -1,6 +1,7 @@
 import { AssignmentMode, MeetingPlatformPreference } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 import { getDemoAliasDomain } from "@/lib/email-config";
+import { inboxOf } from "@/lib/rate-limit";
 
 export const DEMO_SLUG = "senior-pm-interview";
 export const DEMO_PROJECT_ID = "demo-project-fidlaque";
@@ -49,11 +50,6 @@ const DEMO_LIMIT_MS = 24 * 60 * 60 * 1000;
 const DEMO_BOOKINGS_PER_DAY = 50;
 const DEMO_BOOKINGS_PER_EMAIL = 2;
 
-/** jane+anything@example.com reaches the same inbox as jane@example.com. */
-function inbox(email: string): string {
-  return email.trim().toLowerCase().replace(/\+[^@]*(?=@)/, "");
-}
-
 function recentDemoBookings() {
   return { action: "booking_created" as const, createdAt: { gte: new Date(Date.now() - DEMO_LIMIT_MS) } };
 }
@@ -70,7 +66,7 @@ export async function demoLimitReached(client: Pick<PrismaClient, "auditLog">, e
   });
   const same = recent.filter((r) => {
     const booked = (r.afterState as { participantEmail?: unknown } | null)?.participantEmail;
-    return typeof booked === "string" && inbox(booked) === inbox(email);
+    return typeof booked === "string" && inboxOf(booked) === inboxOf(email);
   });
   return recent.length >= DEMO_BOOKINGS_PER_DAY || same.length >= DEMO_BOOKINGS_PER_EMAIL;
 }
