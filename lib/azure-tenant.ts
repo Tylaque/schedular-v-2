@@ -16,3 +16,7 @@ export function azureTenantIssuer(tenantId: string): string {
 export function azureTokenEndpoint(tenantId: string | undefined): string {
   return `https://login.microsoftonline.com/${requireAzureTenantId(tenantId)}/oauth2/v2.0/token`;
 }
+
+/** The permissions we ask Microsoft for, at sign-in and when renewing a token. */
+export const AZURE_SCOPES =
+  "openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/OnlineMeetings.ReadWrite";

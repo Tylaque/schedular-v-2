@@ -110,6 +110,10 @@ test("expired tokens refresh through our tenant, and a failure recovers after si
   assert.equal(await refreshAzureToken(id), "access-new");
   assert.equal(calls[0].url, `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`);
   assert.equal(calls[0].body.get("refresh_token"), "refresh-old");
+  const scope = calls[0].body.get("scope")?.split(" ") ?? [];
+  for (const needed of ["offline_access", "https://graph.microsoft.com/Calendars.ReadWrite", "https://graph.microsoft.com/OnlineMeetings.ReadWrite"]) {
+    assert.ok(scope.includes(needed), `renewing asks for ${needed}`);
+  }
   assert.equal((await stored(sub)).refresh_token, "refresh-new");
 
   await expire();

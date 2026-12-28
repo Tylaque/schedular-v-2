@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { azureTokenEndpoint } from "@/lib/azure-tenant";
+import { AZURE_SCOPES, azureTokenEndpoint } from "@/lib/azure-tenant";
 
 export async function refreshAzureToken(accountId: string): Promise<string | null> {
   const account = await db.account.findUnique({ where: { id: accountId } });
@@ -15,6 +15,8 @@ export async function refreshAzureToken(accountId: string): Promise<string | nul
       client_secret: process.env.AZURE_AD_CLIENT_SECRET!,
       grant_type: "refresh_token",
       refresh_token: account.refresh_token,
+      // Microsoft refuses to renew some accounts without this (AADSTS900144).
+      scope: AZURE_SCOPES,
     });
 
     const res = await fetch(azureTokenEndpoint(process.env.AZURE_AD_TENANT_ID), {
