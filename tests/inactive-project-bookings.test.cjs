@@ -12,7 +12,7 @@ const actions = require("../lib/actions.ts");
 const manage = require("../app/manage/[bookingId]/actions.ts");
 const { offerNextWaitlistEntry } = require("../lib/data/waitlist.ts");
 const { setAdminRangesForDate } = require("../lib/data/availability-ranges.ts");
-const { signManageToken } = require("../lib/manage-token.ts");
+const { signManageAdminToken, signManageToken, verifyManageToken } = require("../lib/manage-token.ts");
 const { signWaitlistClaimToken } = require("../lib/waitlist-claim-token.ts");
 const { DEMO_SLUG, ensureDemoBaseline } = require("../lib/demo.ts");
 const ProjectUnavailable = require("../components/ProjectUnavailable.tsx").default;
@@ -135,12 +135,63 @@ test("an offer refused while paused can be claimed once the project is active ag
   assert.equal((await actions.claimWaitlistOfferAction(offer.id, token)).ok, true);
 });
 
-test("rescheduling an existing booking is unchanged on a project that isn't active", async () => {
-  const project = await makeProject("closed", "move");
-  const booking = await db.booking.create({ data: { projectId: project.id, adminId: admin.id, participantName: "Mover", participantEmail: `mover-${s}@example.test`, dateKey: day(6), time: "09:00" } });
+const move = (booking, dateKey, time, token) => { freshIp(); return manage.participantRescheduleAction(booking.id, dateKey, time, token); };
+const openManage = (bookingId, token) => ManagePage({ params: p({ bookingId }), searchParams: p({ token }) });
+
+for (const status of ["draft", "paused", "closed"]) {
+  test(`participants can still move their own booking on a ${status} project`, async () => {
+    const project = await makeProject(status, `move-${status}`);
+    const booking = await db.booking.create({ data: { projectId: project.id, adminId: admin.id, participantName: "Mover", participantEmail: `mover-${s}@example.test`, dateKey: day(6), time: "09:00" } });
+    const token = signManageToken(booking.id, booking.participantEmail);
+    assert.equal((await openManage(booking.id, token)).props.canReschedule, true);
+    const moved = await move(booking, day(6), "14:00", token);
+    assert.equal(moved.ok, true, JSON.stringify(moved));
+    assert.equal(verifyManageToken(moved.token).scope, "p");
+    await db.booking.deleteMany({ where: { projectId: project.id } }); // frees the interviewer for the next status
+  });
+}
+
+test("on an archived project only admins can move a booking, checked on the server", async () => {
+  const project = await makeProject("archived", "move-archived");
+  const email = `archived-${s}@example.test`;
+  const booking = await db.booking.create({ data: { projectId: project.id, adminId: admin.id, participantName: "Mover", participantEmail: email, dateKey: day(6), time: "09:00" } });
+  const token = signManageToken(booking.id, email);
+
+  // Participant: sees the booking, can't move it, even when signed in as an admin elsewhere
+  const page = await openManage(booking.id, token);
+  assert.equal(page.props.booking.id, booking.id);
+  assert.equal(page.props.canReschedule, false);
+  const session = runtime.session;
+  for (const who of [null, session]) {
+    runtime.session = who;
+    assert.deepEqual(await move(booking, day(6), "14:00", token), { ok: false, reason: "project_archived" });
+  }
+  // Without a session, an admin link or no link at all gets nowhere
+  runtime.session = null;
+  for (const t of [signManageAdminToken(booking.id, admin.email), undefined]) assert.equal((await move(booking, day(6), "14:00", t)).ok, false);
+  runtime.session = session;
+  const unmoved = await db.booking.findMany({ where: { projectId: project.id } });
+  assert.deepEqual(unmoved.map((b) => [b.status, b.dateKey, b.time]), [["confirmed", day(6), "09:00"]]);
+
+  // Admin: can move it, and move it again from the page they land on
+  const adminToken = signManageAdminToken(booking.id, admin.email);
+  assert.equal((await openManage(booking.id, adminToken)).props.canReschedule, true);
+  const first = await move(booking, day(6), "14:00", adminToken);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal((await openManage(first.newBookingId, first.token)).props.canReschedule, true);
+  const second = await move({ id: first.newBookingId }, day(6), "15:00", first.token);
+  assert.equal(second.ok, true, JSON.stringify(second));
+
+  // Admin bulk date change
+  const shifted = await actions.commitDateShiftAction(project.id, day(6), day(6), -1);
+  assert.deepEqual(shifted, { succeeded: 1, failed: [] });
+
+  // Participant can still cancel the moved booking
+  const current = await db.booking.findFirst({ where: { projectId: project.id, status: "confirmed" } });
+  assert.deepEqual([current.dateKey, current.time], [day(5), "15:00"]);
   freshIp();
-  const moved = await manage.participantRescheduleAction(booking.id, day(6), "14:00", signManageToken(booking.id, booking.participantEmail));
-  assert.equal(moved.ok, true, JSON.stringify(moved));
+  await manage.participantCancelAction(current.id, signManageToken(current.id, email));
+  assert.equal((await db.booking.findUnique({ where: { id: current.id } })).status, "cancelled");
 });
 
 test("the demo project still opens and takes bookings after its reset", async () => {

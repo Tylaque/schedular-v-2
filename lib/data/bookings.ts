@@ -6,6 +6,7 @@ import { logNotification } from "@/lib/data/notifications";
 import { provisionMeeting, removeMeeting, updateMeetingTime } from "@/lib/data/meetings";
 import { isAdminAvailableForSlot } from "@/lib/data/availability-ranges";
 import { bookingRefusal, lockLiveProject } from "@/lib/data/project-deletion";
+import { canParticipantReschedule } from "@/lib/project-booking";
 import { isAdminCertifiedForProject } from "@/lib/data/certifications";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
@@ -830,7 +831,7 @@ type RescheduleOk = {
   oldBooking: { id: string; adminId: string; dateKey: string; time: string };
   newBooking: { id: string; adminId: string; dateKey: string; time: string };
 };
-type RescheduleErr = { ok: false; reason: "not_found" | "already_resolved" | "slot_full" | "no_admin_available" };
+type RescheduleErr = { ok: false; reason: "not_found" | "already_resolved" | "slot_full" | "no_admin_available" | "project_archived" };
 type RescheduleResult = RescheduleOk | RescheduleErr;
 
 export async function rescheduleBookingTime(
@@ -852,9 +853,12 @@ export async function rescheduleBookingTime(
 
       const project = await tx.project.findUnique({
         where: { id: original.projectId },
-        select: { sessionCapacity: true },
+        select: { sessionCapacity: true, status: true },
       });
       if (!project) return { ok: false as const, reason: "slot_full" as const };
+      if (options?.actor?.actorType === "participant" && !canParticipantReschedule(project)) {
+        return { ok: false as const, reason: "project_archived" as const };
+      }
 
       const existingCount = await tx.booking.count({
         where: {

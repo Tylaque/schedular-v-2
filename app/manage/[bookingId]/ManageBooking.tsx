@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Loader2, CheckCircle, XCircle, Video } from "lucide-react";
 import { participantCancelAction, participantRescheduleAction } from "./actions";
+import { ARCHIVED_RESCHEDULE } from "@/lib/project-booking";
 import SlotPicker, { formatDate, formatTime } from "@/components/SlotPicker";
 
 type Booking = {
@@ -35,6 +36,7 @@ export default function ManageBooking({
   inPast,
   windowOpen,
   hoursLeft,
+  canReschedule,
   showRescheduleBanner,
   lockedAdminHasNoSlots,
 }: {
@@ -45,6 +47,7 @@ export default function ManageBooking({
   inPast: boolean;
   windowOpen: boolean;
   hoursLeft: number;
+  canReschedule: boolean;
   showRescheduleBanner: boolean;
   lockedAdminHasNoSlots: boolean;
 }) {
@@ -87,6 +90,8 @@ export default function ManageBooking({
             ? "That slot is no longer available."
             : result.reason === "already_resolved"
               ? "This booking has already been rescheduled or cancelled."
+              : result.reason === "project_archived"
+              ? ARCHIVED_RESCHEDULE
               : result.reason === "Unauthorized — email verification required."
                 ? "Please verify your email address to continue."
                 : "No interviewer is available at that time.";
@@ -222,7 +227,11 @@ export default function ManageBooking({
                   Reschedule to a new time
                 </h2>
 
-                {lockedAdminHasNoSlots ? (
+                {!canReschedule ? (
+                  <p className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                    {ARCHIVED_RESCHEDULE}
+                  </p>
+                ) : lockedAdminHasNoSlots ? (
                   <p className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
                     Your interviewer currently has no available slots in the booking window.
                     Please contact an administrator to reschedule.

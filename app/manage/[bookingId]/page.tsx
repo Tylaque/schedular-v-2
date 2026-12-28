@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { hoursUntilSession, isSessionInPast } from "@/lib/slotHelpers";
 import { verifyManageToken } from "@/lib/manage-token";
+import { canParticipantReschedule } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import ManageBooking from "./ManageBooking";
 import ManageBookingLocked from "./ManageBookingLocked";
@@ -49,7 +50,7 @@ export default async function ManagePage({
         select: {
           id: true, name: true, company: true, timezone: true,
           selfServiceWindowHours: true, durationMinutes: true, slug: true,
-          lockRescheduleToOriginalAdmin: true,
+          lockRescheduleToOriginalAdmin: true, status: true,
         },
       },
     },
@@ -114,6 +115,7 @@ export default async function ManagePage({
       inPast={inPast}
       windowOpen={windowOpen}
       hoursLeft={hoursLeft}
+      canReschedule={verified.scope === "a" || canParticipantReschedule(project)}
       showRescheduleBanner={rescheduled === "1"}
       lockedAdminHasNoSlots={project.lockRescheduleToOriginalAdmin && Object.keys(availability).length === 0}
     />

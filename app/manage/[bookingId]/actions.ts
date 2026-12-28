@@ -7,7 +7,7 @@ import { hoursUntilSession } from "@/lib/slotHelpers";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { checkRateLimit, checkRateLimitForIpAndAccount, getClientIp } from "@/lib/rate-limit";
-import { signManageToken } from "@/lib/manage-token";
+import { signManageAdminToken, signManageToken } from "@/lib/manage-token";
 import { createVerificationPin, verifyPin } from "@/lib/pin";
 import { getActiveTemplate } from "@/lib/data/templates";
 import { renderTemplate } from "@/lib/template-utils";
@@ -256,7 +256,11 @@ export async function participantRescheduleAction(
     } catch (err) {
       console.error("Failed to revalidate manage pages after participant reschedule:", err);
     }
-    return { ok: true, newBookingId: result.newBooking.id, token: signManageToken(result.newBooking.id, newBooking.participantEmail) };
+    // Admins keep an admin link, so they can still move the booking again.
+    const newToken = access.actorType === "admin"
+      ? signManageAdminToken(result.newBooking.id, access.actorLabel)
+      : signManageToken(result.newBooking.id, newBooking.participantEmail);
+    return { ok: true, newBookingId: result.newBooking.id, token: newToken };
   }
   return result;
 }
