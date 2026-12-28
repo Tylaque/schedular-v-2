@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Clock,
@@ -30,6 +30,10 @@ type BookingState =
 
 // Picking another time wouldn't help with these, so the form stays as it is.
 const KEEPS_FORM: string[] = ["rate_limited", "demo_limit_reached", "email_limit_reached", "check_details", "name_has_address", "busy"];
+// Another time might work, so people go back to the times with their details kept.
+const PICK_ANOTHER: string[] = ["slot_full", "no_admin_available", "too_short_notice", "admin_not_eligible"];
+
+const TIME_TAKEN = "Sorry, that time has just been taken. Please pick another. We've kept your name and email.";
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -88,6 +92,15 @@ export default function BookingFlow({
   const [emailPromptLoading, setEmailPromptLoading] = useState(false);
   const [emailPromptEmail, setEmailPromptEmail] = useState("");
   const [atLimit, setAtLimit] = useState(false);
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  // router.refresh() brings the times that are free now.
+  useEffect(() => setAvailabilityState(availability), [availability]);
+
+  // The button they pressed is gone, so take them to the message.
+  useEffect(() => {
+    if (bookingState.status === "error" && PICK_ANOTHER.includes(bookingState.reason)) alertRef.current?.focus();
+  }, [bookingState]);
 
   useEffect(() => {
     const device = deviceTimezone();
@@ -147,6 +160,16 @@ export default function BookingFlow({
     } else {
       setBookingState({ status: "error", reason: result.reason });
       if (KEEPS_FORM.includes(result.reason)) return;
+      if (PICK_ANOTHER.includes(result.reason)) {
+        setStep("calendar");
+        setSelectedSlot(null);
+        setSelectedAdminId(null);
+        // In case the day is now full and they'd like to join its waitlist.
+        setWlName(name);
+        setWlEmail(email);
+        router.refresh();
+        return;
+      }
       setTimeout(() => {
         router.refresh();
         setStep("calendar");
@@ -188,7 +211,7 @@ export default function BookingFlow({
   const errorMessage =
     bookingState.status === "error"
       ? bookingState.reason === "slot_full"
-        ? "That slot was just booked by someone else — please pick another time."
+        ? TIME_TAKEN
         : bookingState.reason === "rate_limited"
         ? "Lots of bookings are coming from your network. Please try again in 15 minutes."
         : bookingState.reason === "email_limit_reached"
@@ -211,14 +234,14 @@ export default function BookingFlow({
         ? "This project is no longer available, so it can't be booked."
         : bookingState.reason === "project_not_accepting"
         ? `${NOT_TAKING_BOOKINGS}.`
-        : "No interviewer is available for that exact time — please pick another slot."
+        : TIME_TAKEN
       : null;
 
   return (
     <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
       <div className="w-full max-w-4xl bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700">
         {errorMessage && !(nameError && step === "details") && (
-          <div role="alert" className="mx-6 mt-4 bg-red-50 dark:bg-red-900/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm">
+          <div ref={alertRef} tabIndex={-1} role="alert" className="mx-6 mt-4 bg-red-50 dark:bg-red-900/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm">
             {errorMessage}
           </div>
         )}
@@ -391,7 +414,7 @@ export default function BookingFlow({
                     <TimeSlotList
                       slots={selectedSlots}
                       selected={selectedSlot}
-                      onSelect={setSelectedSlot}
+                      onSelect={(slot) => { setSelectedSlot(slot); clearError(); }}
                     />
                     {selectedSlot && (
                       <button

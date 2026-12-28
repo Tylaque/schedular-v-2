@@ -43,6 +43,7 @@ import { reassignBookingAdmin } from "@/lib/data/bookings";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { recordAudit } from "@/lib/data/audit";
 import { isValidParticipant, nameHasAddress } from "@/lib/participant-name";
+import { isTeamMember, networkLimitReached } from "@/lib/public-limit";
 import {
   createCertification,
   updateCertification,
@@ -146,16 +147,6 @@ function participantProblem(name: string, email: string): "check_details" | "nam
   return nameHasAddress(name) ? "name_has_address" : null;
 }
 
-/** Someone from the team, signed in. The public booking limits don't apply to them. */
-async function isTeamMember(): Promise<boolean> {
-  return (await requireActiveSession(() => null)) !== null;
-}
-
-/** High enough for a whole office or classroom, which share one address, to book together. */
-async function networkLimitReached(action: "booking" | "waitlist"): Promise<boolean> {
-  return !checkRateLimit(`${action}:${getClientIp(await headers())}`, 50, 15 * 60 * 1000);
-}
-
 export async function confirmBookingAction(input: {
   projectId: string;
   dateKey: string;
@@ -183,14 +174,13 @@ export async function confirmBookingAction(input: {
       participant.projectId !== input.projectId ||
       participant.email.trim().toLowerCase() !== input.participantEmail.trim().toLowerCase()
     ) {
-      return { ok: false, reason: "slot_full" };
+      return { ok: false, reason: "check_details" };
     }
   }
 
-  const team = await isTeamMember();
-  if (!team && (await networkLimitReached("booking"))) return { ok: false, reason: "rate_limited" };
+  if (await networkLimitReached("booking")) return { ok: false, reason: "rate_limited" };
 
-  const result = await createBooking(input, { noEmailLimit: team });
+  const result = await createBooking(input, { noEmailLimit: await isTeamMember() });
   if (result.ok) {
     if (input.participantId) {
       updateParticipantStatus(input.participantId, "booked").catch(() => {});
@@ -436,7 +426,7 @@ export async function joinWaitlistAction(input: {
 
   const problem = participantProblem(input.name, input.email);
   if (problem) return { ok: false as const, reason: problem };
-  if (!(await isTeamMember()) && (await networkLimitReached("waitlist"))) return { ok: false as const, reason: "rate_limited" as const };
+  if (await networkLimitReached("waitlist")) return { ok: false as const, reason: "rate_limited" as const };
 
   const joined = await joinWaitlist(input);
   if (!joined.ok) return joined;

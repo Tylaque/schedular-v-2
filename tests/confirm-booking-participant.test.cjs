@@ -48,10 +48,10 @@ test("public booking confirmation binds participant id to both project and submi
 
     currentIp = "127.0.0.31";
     const wrongProject = await confirmBookingAction({ ...base, projectId: otherProject.id });
-    assert.deepEqual(wrongProject, { ok: false, reason: "slot_full" });
+    assert.deepEqual(wrongProject, { ok: false, reason: "check_details" });
     currentIp = "127.0.0.32";
     const wrongEmail = await confirmBookingAction({ ...base, participantEmail: `attacker-${suffix}@example.test` });
-    assert.deepEqual(wrongEmail, { ok: false, reason: "slot_full" });
+    assert.deepEqual(wrongEmail, { ok: false, reason: "check_details" });
     const invalidName = await confirmBookingAction({ ...base, participantName: "<a href=https://evil.test>x</a>" });
     assert.deepEqual(invalidName, { ok: false, reason: "check_details" });
     const invalidEmail = await confirmBookingAction({ ...base, participantEmail: "not-an-email" });
