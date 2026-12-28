@@ -10,6 +10,7 @@ import { canParticipantReschedule } from "@/lib/project-booking";
 import { isAdminCertifiedForProject } from "@/lib/data/certifications";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
+import { localTimeExists } from "@/lib/timezone";
 import { signManageAdminToken } from "@/lib/manage-token";
 import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
 import { Resend } from "resend";
@@ -551,6 +552,10 @@ export async function createBooking(input: {
           return { ok: false as const, reason: "too_short_notice" as const };
         }
 
+        if (!localTimeExists(input.dateKey, input.time, project.timezone)) {
+          return { ok: false as const, reason: "slot_full" as const };
+        }
+
         const existingCount = await tx.booking.count({
           where: {
             projectId: input.projectId,
@@ -853,11 +858,14 @@ export async function rescheduleBookingTime(
 
       const project = await tx.project.findUnique({
         where: { id: original.projectId },
-        select: { sessionCapacity: true, status: true },
+        select: { sessionCapacity: true, status: true, timezone: true },
       });
       if (!project) return { ok: false as const, reason: "slot_full" as const };
       if (options?.actor?.actorType === "participant" && !canParticipantReschedule(project)) {
         return { ok: false as const, reason: "project_archived" as const };
+      }
+      if (!localTimeExists(newDateKey, newTime, project.timezone)) {
+        return { ok: false as const, reason: "slot_full" as const };
       }
 
       const existingCount = await tx.booking.count({

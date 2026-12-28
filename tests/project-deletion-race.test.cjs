@@ -1,12 +1,54 @@
 // Needs a full PostgreSQL server: createBooking uses several connections at once.
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { test } = require("node:test");
+const { test, after } = require("node:test");
 process.env.RESEND_API_KEY = "";
 const { db } = require("../lib/db.ts");
 const { createBooking } = require("../lib/data/bookings.ts");
 const { deleteProject, lockLiveProject } = require("../lib/data/project-deletion.ts");
+const { updateProject, TimezoneLockedError } = require("../lib/data/projects.ts");
 const { setAdminRangesForDate } = require("../lib/data/availability-ranges.ts");
+
+after(() => db.$disconnect());
+
+test("a timezone change waits for a booking being made, then is refused", async () => {
+  const s = randomUUID().slice(0, 8);
+  const admin = await db.admin.create({ data: { name: "Zone race", initials: "ZR", email: `zrace-${s}@example.test`, role: "org_owner" } });
+  const settings = {
+    name: "Zone race", company: "Tests", description: "", durationMinutes: 30, availabilityPeriodDays: 30,
+    dailyStart: "09:00", dailyEnd: "17:00", includeWeekends: true, minNoticeHours: 0, bookingDeadlineDays: 0,
+    bufferMinutes: 0, maxSessionsPerAdminPerDay: 10, sessionCapacity: 1, status: "active",
+    availabilityLockDate: new Date(Date.now() + 90 * 86400000),
+  };
+  const project = await db.project.create({ data: {
+    ...settings, slug: `zrace-${s}`, timezone: "UTC", brandingLogoInitial: "Z", brandingPrimaryColor: "#111111", brandingSenderName: "T",
+  } });
+  try {
+    let release, locked;
+    const gate = new Promise((r) => { release = r; });
+    const isLocked = new Promise((r) => { locked = r; });
+    const booking = db.$transaction(async (tx) => {
+      assert.equal(await lockLiveProject(tx, project.id), true);
+      locked();
+      await gate;
+      await tx.booking.create({ data: { projectId: project.id, adminId: admin.id, participantName: "P", participantEmail: "p@example.test", dateKey: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10), time: "10:00" } });
+    }, { timeout: 10000 });
+    await isLocked;
+    let finished = false;
+    const change = updateProject(project.slug, {
+      ...settings, timezone: "Africa/Nairobi", adminIds: [], branding: { logoInitial: "Z", primaryColor: "#111111", senderName: "T" },
+    }).then(() => null, (err) => err).finally(() => { finished = true; });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(finished, false, "the change waits for the booking in progress");
+    release();
+    await booking;
+    assert.ok((await change) instanceof TimezoneLockedError);
+    assert.equal((await db.project.findUnique({ where: { id: project.id } })).timezone, "UTC");
+  } finally {
+    await db.project.delete({ where: { id: project.id } });
+    await db.admin.delete({ where: { id: admin.id } });
+  }
+});
 
 test("a booking and a deletion at the same moment can never both succeed", async () => {
   const s = randomUUID().slice(0, 8);
@@ -61,6 +103,5 @@ test("a booking and a deletion at the same moment can never both succeed", async
     await db.auditLog.deleteMany({ where: { actorId: admin.id } });
     await db.project.deleteMany({ where: { slug: { startsWith: `race-${s}` } } });
     await db.admin.delete({ where: { id: admin.id } });
-    await db.$disconnect();
   }
 });

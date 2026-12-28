@@ -9,7 +9,7 @@
 // grab the same account.
 
 import { db, isSerializationConflict } from "@/lib/db";
-import { getOffsetMinutesForDate } from "@/lib/slotHelpers";
+import { sessionStartMs } from "@/lib/timezone";
 import { epochOverlap } from "@/lib/timeOverlap";
 import type { ZoomAccount } from "@prisma/client";
 
@@ -23,11 +23,7 @@ export function bookingToUtcDate(
   time: string,
   timezone: string
 ): Date {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  const offsetMin = getOffsetMinutesForDate(dateKey, timezone);
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute) - offsetMin * 60000;
-  return new Date(utcMs);
+  return new Date(sessionStartMs(dateKey, time, timezone));
 }
 
 export function bookingToUtcISO(dateKey: string, time: string, timezone: string): string {

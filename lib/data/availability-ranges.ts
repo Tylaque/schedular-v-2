@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
+import { localTimeExists } from "@/lib/timezone";
 import { DEMO_STAFF_IDS } from "@/lib/demo";
 import type { Prisma } from "@prisma/client";
 
@@ -344,6 +345,7 @@ export async function getTeamAvailabilityWithCapacity(
 
           // Min-notice gate
           if (hoursUntilSession(range.dateKey, time, proj.timezone) < proj.minNoticeHours) continue;
+          if (!localTimeExists(range.dateKey, time, proj.timezone)) continue;
 
           // Daily cap: count confirmed bookings for this admin+project+date
           const projDayBookings = dayBookings.filter((bk) => bk.projectId === proj.id);

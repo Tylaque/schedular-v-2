@@ -6,6 +6,8 @@ import { getProjectBySlug } from "@/lib/data/projects";
 import { canManageProject } from "@/lib/authz";
 import { listCertifications, getProjectCertificationRequirements, getCertificationAssignments } from "@/lib/data/certifications";
 import { listSessionTypes } from "@/lib/data/session-types";
+import { countUpcomingBookings } from "@/lib/data/project-deletion";
+import { db } from "@/lib/db";
 import ProjectForm from "@/components/ProjectForm";
 
 export const dynamic = "force-dynamic";
@@ -25,11 +27,12 @@ export default async function EditProjectPage({
   const user = { id: session.user.id, role: (session.user as any).role as "admin" | "super_admin" | "org_owner" };
   if (!canManageProject(user, project)) return notFound();
 
-  const [certifications, requirements, assignments, sessionTypes] = await Promise.all([
+  const [certifications, requirements, assignments, sessionTypes, upcomingSessions] = await Promise.all([
     listCertifications(),
     getProjectCertificationRequirements(project.id),
     getCertificationAssignments(),
     listSessionTypes(),
+    countUpcomingBookings(db, project),
   ]);
   const certificationsByAdmin: Record<string, string[]> = {};
   for (const a of assignments) {
@@ -61,6 +64,7 @@ export default async function EditProjectPage({
           initialRequirements={requirements.map((r) => r.certificationId)}
           certificationsByAdmin={certificationsByAdmin}
           sessionTypes={sessionTypes}
+          upcomingSessions={upcomingSessions}
         />
     </div>
   );

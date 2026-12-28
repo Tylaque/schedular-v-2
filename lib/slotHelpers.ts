@@ -1,3 +1,5 @@
+import { sessionStartMs } from "@/lib/timezone";
+
 export type Admin = {
   id: string;
   name: string;
@@ -41,13 +43,6 @@ export type SlotGridDay = {
   date: Date;
   times: string[];
 };
-
-export const TIMEZONES = [
-  "Africa/Nairobi (GMT+3)",
-  "America/New_York (GMT-4)",
-  "Europe/London (GMT+1)",
-  "Asia/Kolkata (GMT+5:30)",
-];
 
 const BASE_TIMES = ["9:00", "9:45", "10:30", "11:15", "13:00", "13:45", "14:30", "15:15", "16:00"];
 
@@ -116,50 +111,11 @@ function dateKey(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/**
- * Returns the UTC offset in minutes for a given IANA timezone on a specific date.
- * Uses Intl.DateTimeFormat with shortOffset which correctly handles DST transitions.
- * Falls back to 0 (UTC) if resolution fails.
- */
-export function getOffsetMinutesForDate(dateKey: string, timezone: string): number {
-  try {
-    const [y, m, d] = dateKey.split("-").map(Number);
-    const utcDate = new Date(Date.UTC(y, m - 1, d, 12, 0));
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      timeZoneName: "shortOffset",
-    }).formatToParts(utcDate);
-    const tzPart = parts.find((p) => p.type === "timeZoneName");
-    if (tzPart && tzPart.value !== "GMT") {
-      const match = tzPart.value.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
-      if (match) {
-        const sign = match[1] === "-" ? -1 : 1;
-        return sign * (parseInt(match[2]) * 60 + parseInt(match[3] ?? "0"));
-      }
-    }
-  } catch { /* fall through to 0 */ }
-  return 0;
-}
-
-/**
- * Returns true if a session with the given dateKey + time is in the past,
- * evaluated in the project's IANA timezone. Uses Intl.DateTimeFormat to
- * resolve the correct UTC offset for the specific date (handling DST).
- * dateKey format: "YYYY-MM-DD", time: "HH:MM".
- */
+/** True once a session's start time, in the project's timezone, has passed. */
 export function isSessionInPast(dateKey: string, time: string, projectTimezone: string): boolean {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const [h, min] = time.split(":").map(Number);
-  const utcCandidate = Date.UTC(y, m - 1, d, h, min);
-  const offsetMinutes = getOffsetMinutesForDate(dateKey, projectTimezone);
-  return utcCandidate - offsetMinutes * 60000 < Date.now();
+  return sessionStartMs(dateKey, time, projectTimezone) < Date.now();
 }
 
 export function hoursUntilSession(dateKey: string, time: string, projectTimezone: string): number {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const [h, min] = time.split(":").map(Number);
-  const utcSession = Date.UTC(y, m - 1, d, h, min);
-  const offsetMinutes = getOffsetMinutesForDate(dateKey, projectTimezone);
-  const sessionLocal = utcSession - offsetMinutes * 60000;
-  return (sessionLocal - Date.now()) / 3600000;
+  return (sessionStartMs(dateKey, time, projectTimezone) - Date.now()) / 3600000;
 }
