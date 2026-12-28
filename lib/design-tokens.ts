@@ -368,21 +368,6 @@ export const primaryButtonHover: CSSProperties = {
   backgroundColor: designTokens.color.brand[600],
 };
 
-export const editLink: CSSProperties = {
-  color: designTokens.color.brand[500],
-  fontSize: designTokens.type.meta.size,
-  fontWeight: designTokens.type.meta.weight,
-  textDecoration: "none",
-  borderRadius: designTokens.radius.control,
-  padding: "6px 10px",
-  transition: `background-color ${designTokens.motion.fast}, color ${designTokens.motion.fast}`,
-};
-
-export const editLinkHover: CSSProperties = {
-  backgroundColor: designTokens.color.brand[50],
-  color: designTokens.color.brand[700],
-};
-
 export const cardTitleStyle: CSSProperties = {
   fontSize: designTokens.type.cardTitle.size,
   fontWeight: designTokens.type.cardTitle.weight,

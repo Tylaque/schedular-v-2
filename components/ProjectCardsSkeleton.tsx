@@ -61,7 +61,6 @@ export default function ProjectCardsSkeleton({ count = 4 }: { count?: number }) 
                 <Bar width={200} height={12} />
               </div>
             </div>
-            <Bar width={56} height={28} />
           </div>
         ))}
       </div>

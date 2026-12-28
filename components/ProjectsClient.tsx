@@ -4,7 +4,7 @@ import { useState, useMemo, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, User, Users, CalendarClock } from "lucide-react";
+import { Search, User, Users, CalendarClock, Trash2 } from "lucide-react";
 import type { ProjectWithAdmins } from "@/lib/data/projects";
 import {
   designTokens,
@@ -18,8 +18,6 @@ import {
   primaryButtonHover,
   statusChip,
   statusDot,
-  editLink,
-  editLinkHover,
 } from "@/lib/design-tokens";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import ProjectBadge from "@/components/ProjectBadge";
@@ -54,24 +52,6 @@ function MetaRow({ icon, children }: { icon: ReactNode; children: ReactNode }) {
       {icon}
       {children}
     </span>
-  );
-}
-
-function EditLink({ href, projectName }: { href: string; projectName: string }) {
-  const [active, setActive] = useState(false);
-  return (
-    <Link
-      href={href}
-      onMouseEnter={() => setActive(true)}
-      onMouseLeave={() => setActive(false)}
-      onFocus={() => setActive(true)}
-      onBlur={() => setActive(false)}
-      aria-label={`Edit ${projectName}`}
-      style={active ? { ...editLink, ...editLinkHover } : { ...editLink, color: "var(--dt-link)" }}
-      className="shrink-0 inline-flex items-center justify-center min-w-[44px] min-h-[44px]"
-    >
-      Edit
-    </Link>
   );
 }
 
@@ -123,6 +103,7 @@ function ProjectCard({
   zoomPoolConfigured: boolean;
 }) {
   const chips = platformStates(project, ownerStatus, zoomPoolConfigured);
+  const titleId = `project-${project.id}-name`;
   const editHref = `/admin/projects/${project.slug}/edit`;
   const lockDate = project.availabilityLockDate.toLocaleDateString("en-US", {
     month: "short",
@@ -136,7 +117,7 @@ function ProjectCard({
 
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="truncate dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>
+          <h3 id={titleId} className="truncate dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>
             {canEdit ? (
               // The ::after layer stretches this one link over the whole card,
               // so tap, keyboard and "open in new tab" all work natively.
@@ -188,19 +169,23 @@ function ProjectCard({
         )}
       </div>
 
-      <div className="relative z-10 -mt-3 -mr-2 flex shrink-0 flex-col sm:flex-row">
-        {canEdit && <EditLink href={editHref} projectName={project.name} />}
-        {onDelete && (
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={`Delete ${project.name}`}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2.5 text-[13px] font-medium text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-900/40"
-          >
-            Delete
-          </button>
-        )}
-      </div>
+      {onDelete && (
+        // z-10 keeps the button above the link layer that covers the card. The
+        // rounded shape is on the inner span so clicks on the button's corners
+        // don't fall through and open the project.
+        <button
+          type="button"
+          onClick={onDelete}
+          title="Delete project"
+          aria-label="Delete project"
+          aria-describedby={titleId}
+          className="group relative z-10 -mt-3 -mr-2 h-11 w-11 shrink-0"
+        >
+          <span className="flex h-full w-full items-center justify-center rounded-lg text-gray-500 group-hover:bg-red-50 group-hover:text-red-700 group-focus-visible:text-red-700 dark:text-gray-300 dark:group-hover:bg-red-900/40 dark:group-hover:text-red-300 dark:group-focus-visible:text-red-300">
+            <Trash2 className="h-5 w-5" aria-hidden="true" />
+          </span>
+        </button>
+      )}
     </article>
   );
 }
