@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
+import { ownZone } from "@/lib/timezone";
 import { hoursUntilSession, isSessionInPast } from "@/lib/slotHelpers";
 import { verifyManageToken } from "@/lib/manage-token";
 import { canParticipantReschedule } from "@/lib/project-booking";
@@ -40,6 +41,7 @@ export default async function ManagePage({
       participantEmail: true,
       dateKey: true,
       time: true,
+      participantTimezone: true,
       adminId: true,
       meetingPlatform: true,
       teamsJoinUrl: true,
@@ -61,6 +63,7 @@ export default async function ManagePage({
   // Defense-in-depth: the token is bound to this bookingId and to a specific email.
   // Participant tokens must match the booking's participantEmail.
   // Admin tokens must match an active admin who owns this booking's project or is assigned to it.
+  let viewerTimezone = booking.participantTimezone;
   if (verified.scope === "a") {
     const projectId = booking.project.id;
     const isAdmin = await db.admin.findFirst({
@@ -69,9 +72,10 @@ export default async function ManagePage({
         isActive: true,
         OR: [{ ownedProjects: { some: { id: projectId } } }, { projectAssignments: { some: { projectId } } }],
       },
-      select: { id: true },
+      select: { timezone: true },
     });
     if (!isAdmin) return notFound();
+    viewerTimezone = isAdmin.timezone;
   } else {
     if (booking.participantEmail.toLowerCase().trim() !== verified.email) return notFound();
   }
@@ -115,6 +119,8 @@ export default async function ManagePage({
         slug: project.slug,
       }}
       availability={availability}
+      initialZone={ownZone(viewerTimezone, project.timezone)}
+      remembersZone={verified.scope === "p"}
       inPast={inPast}
       windowOpen={windowOpen}
       hoursLeft={hoursLeft}

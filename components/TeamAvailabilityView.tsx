@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, BarChart3 } from "lucide-react";
+import { formatClock, zoneLabel } from "@/lib/timezone";
 
 type CapacityInfo = {
   dateKey: string;
@@ -18,6 +19,7 @@ type CapacityInfo = {
 type TeamAvailabilityEntry = {
   adminId: string;
   adminName: string;
+  timezone: string | null;
   projectNames: string[];
   projectIds: string[];
   ranges: { dateKey: string; startTime: string; endTime: string }[];
@@ -98,7 +100,7 @@ export default function TeamAvailabilityView() {
     const map = new Map<string, string[]>();
     for (const r of ranges) {
       const list = map.get(r.dateKey) ?? [];
-      list.push(`${r.startTime}–${r.endTime}`);
+      list.push(`${formatClock(r.startTime)}–${formatClock(r.endTime)}`);
       map.set(r.dateKey, list);
     }
     return [...map.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -181,7 +183,10 @@ export default function TeamAvailabilityView() {
           {data.map((entry) => (
             <div key={entry.adminId} className="rounded-xl border border-gray-200 bg-white shadow-sm p-4 dark:border-gray-700 dark:bg-gray-900">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-50">{entry.adminName}</h3>
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-50">{entry.adminName}</h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">{entry.timezone ? zoneLabel(entry.timezone, new Date(`${fromDate}T12:00:00Z`)) : "Each project's timezone"}</p>
+                </div>
                 <span className="text-xs text-gray-500 dark:text-gray-400">
                   {entry.projectNames.length > 0 ? entry.projectNames.join(", ") : "No assigned projects"}
                 </span>
@@ -217,7 +222,10 @@ export default function TeamAvailabilityView() {
           {data.map((entry) => (
             <div key={entry.adminId} className="rounded-xl border border-gray-200 bg-white shadow-sm p-4 dark:border-gray-700 dark:bg-gray-900">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-50">{entry.adminName}</h3>
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-50">{entry.adminName}</h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">{entry.timezone ? zoneLabel(entry.timezone, new Date(`${fromDate}T12:00:00Z`)) : "Each project's timezone"}</p>
+                </div>
                 <span className="text-xs text-gray-500 dark:text-gray-400">
                   {entry.projectNames.length > 0 ? entry.projectNames.join(", ") : "No assigned projects"}
                 </span>
@@ -236,7 +244,7 @@ export default function TeamAvailabilityView() {
                         <span className="text-xs font-medium text-gray-600 w-28 shrink-0 dark:text-gray-300">{cap.dateKey}</span>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
-                            <span className="text-xs text-gray-500 dark:text-gray-400">{cap.startTime}–{cap.endTime}</span>
+                            <span className="text-xs text-gray-500 dark:text-gray-400">{formatClock(cap.startTime)}–{formatClock(cap.endTime)}</span>
                             <span className={`text-xs font-semibold ${pct === 0 ? "text-red-600 dark:text-red-400" : pct < 50 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                               {cap.capacity.bookableSlots}/{cap.capacity.totalSlots} bookable
                             </span>
@@ -248,7 +256,7 @@ export default function TeamAvailabilityView() {
                                   key={`${cap.dateKey}-${t}-${i}`}
                                   className="inline-block rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5 text-xs font-medium dark:bg-emerald-900/30 dark:text-emerald-300"
                                 >
-                                  {t}
+                                  {formatClock(t)}
                                 </span>
                               ))}
                             </div>
@@ -257,7 +265,7 @@ export default function TeamAvailabilityView() {
                             <span className="text-xs text-gray-400 dark:text-gray-500">All slots open</span>
                           )}
                           {cap.capacity.bookableSlots === 0 && (
-                            <span className="text-xs text-red-500 dark:text-red-400">Fully booked</span>
+                            <span className="text-xs text-red-500 dark:text-red-400">No open times</span>
                           )}
                         </div>
                       </div>

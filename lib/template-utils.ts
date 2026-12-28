@@ -89,6 +89,13 @@ function processUnlessBlocks(
   return text;
 }
 
+/** Adds the timezone after a session's time when the template doesn't show it anywhere. */
+function labelTime(text: string, context: Record<string, string>): string {
+  if (!context.time_zone || text.includes("{{time_zone}}")) return text;
+  const time = text.includes("{{session_time}}") ? "{{session_time}}" : "{{old_session_time}}";
+  return text.split(time).join(`${time} {{time_zone}}`);
+}
+
 export function renderTemplate(
   template: { subject: string; bodyHtml: string },
   context: Record<string, string>
@@ -96,8 +103,8 @@ export function renderTemplate(
   let subject = template.subject;
   let bodyHtml = template.bodyHtml;
 
-  subject = processUnlessBlocks(subject, context);
-  bodyHtml = processUnlessBlocks(bodyHtml, context);
+  subject = labelTime(processUnlessBlocks(subject, context), context);
+  bodyHtml = labelTime(processUnlessBlocks(bodyHtml, context), context);
 
   for (const key of Object.keys(context)) {
     const re = new RegExp(`\\{\\{${key}\\}\\}`, "g");

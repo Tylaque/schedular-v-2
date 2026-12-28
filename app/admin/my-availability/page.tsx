@@ -12,9 +12,8 @@ export default async function MyAvailabilityPage() {
     redirect("/auth/signin");
   }
 
-  const role = (session.user as any)?.role;
-
   // Get the admin's assigned projects with their durations
+  const admin = await db.admin.findUnique({ where: { id: session.user.id }, select: { timezone: true } });
   const adminProjects = await db.projectAdmin.findMany({
     where: { adminId: session.user.id, project: { deletedAt: null } },
     select: {
@@ -23,6 +22,7 @@ export default async function MyAvailabilityPage() {
           id: true,
           name: true,
           durationMinutes: true,
+          timezone: true,
         },
       },
     },
@@ -34,10 +34,14 @@ export default async function MyAvailabilityPage() {
     durationMinutes: pa.project.durationMinutes,
   }));
 
+  const projectZones = [...new Set(adminProjects.map((pa) => pa.project.timezone))];
+  const zone = admin?.timezone ?? (projectZones.length === 1 ? projectZones[0] : null);
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
         <AvailabilityRangePicker
           projects={projects}
+          zone={zone}
         />
       </div>
   );

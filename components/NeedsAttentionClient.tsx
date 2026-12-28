@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle, Loader2, Check, ServerCrash } from "lucide-react";
+import { sessionLabel } from "@/lib/timezone";
 import { manuallyResolveFlaggedBookingAction } from "@/lib/actions";
 
 type FlaggedBooking = {
@@ -15,6 +16,7 @@ type FlaggedBooking = {
   adminEmail: string;
   projectName: string;
   projectSlug: string;
+  timezone: string;
   eligibleAdmins: { id: string; name: string }[];
 };
 
@@ -32,6 +34,7 @@ type FailedProvisioning = {
   meetingFallbackReason: string | null;
   projectName: string;
   projectSlug: string;
+  timezone: string;
 };
 
 type Tab = "offboarding" | "provisioning";
@@ -140,11 +143,11 @@ export default function NeedsAttentionClient({
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         <span className="font-medium text-gray-900 text-sm dark:text-gray-50">{b.projectName}</span>
                         <span className="text-xs text-gray-400 dark:text-gray-500">/</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {b.dateKey} at {b.time}
+                          {sessionLabel(b.dateKey, b.time, b.timezone)}
                         </span>
                         {isResolved && (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-green-600 dark:text-green-300">
@@ -220,11 +223,11 @@ export default function NeedsAttentionClient({
                 <div className="flex items-start gap-3">
                   <ServerCrash className="w-5 h-5 text-red-500 mt-0.5 shrink-0" />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
                       <span className="font-medium text-gray-900 text-sm dark:text-gray-50">{fp.projectName}</span>
                       <span className="text-xs text-gray-400 dark:text-gray-500">/</span>
                       <span className="text-xs text-gray-500 dark:text-gray-400">
-                        {fp.dateKey} at {fp.time}
+                        {sessionLabel(fp.dateKey, fp.time, fp.timezone)}
                       </span>
                       <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">
                         {fp.meetingPlatform ?? "unknown"}

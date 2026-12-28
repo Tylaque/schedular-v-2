@@ -99,3 +99,10 @@ export function searchTimezones(query: string, now = new Date()): TimezoneOption
   }
   return matches.map(({ zone, city, place, offset, time }) => ({ zone, city, place, offset, time }));
 }
+
+/** The timezone this device is set to, or null if it isn't one we offer. Browser only. */
+export function deviceTimezone(): string | null {
+  const zone = currentName(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  if (["UTC", "GMT", "Etc/UTC", "Etc/GMT"].includes(zone)) return "UTC";
+  return isValidTimeZone(zone) ? zone : null;
+}

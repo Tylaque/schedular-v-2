@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus, Trash2, Check, X } from "lucide-react";
 import { saveAvailabilityRangesAction } from "@/lib/actions";
+import { formatClock, zoneLabel } from "@/lib/timezone";
 
 type Project = { id: string; name: string; durationMinutes: number };
 type Range = { startTime: string; endTime: string };
@@ -33,14 +35,12 @@ for (let h = 0; h < 24; h++) {
   }
 }
 
-function formatTimeLabel(t: string): string {
-  const [h, m] = t.split(":").map(Number);
-  const ampm = h >= 12 ? "PM" : "AM";
-  const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
-  return `${h12}:${m < 10 ? "0" : ""}${m} ${ampm}`;
-}
+const END_OPTIONS = [...TIME_OPTIONS.slice(1), "24:00"];
 
-export default function AvailabilityRangePicker({ projects }: { projects: Project[] }) {
+/** Saved hours can be "09:00" or "9:00"; the lists use "9:00". */
+const listed = (t: string) => t.replace(/^0(\d)/, "$1");
+
+export default function AvailabilityRangePicker({ projects, zone }: { projects: Project[]; zone: string | null }) {
   const [selectedDate, setSelectedDate] = useState(() => {
     const now = new Date();
     return fmtDate(now);
@@ -57,7 +57,7 @@ export default function AvailabilityRangePicker({ projects }: { projects: Projec
     fetch(`/api/availability-ranges?fromDate=${selectedDate}&toDate=${selectedDate}`)
       .then((res) => res.json())
       .then((data: { startTime: string; endTime: string }[]) => {
-        setRanges(data.length > 0 ? data.map((r) => ({ startTime: r.startTime, endTime: r.endTime })) : []);
+        setRanges(data.length > 0 ? data.map((r) => ({ startTime: listed(r.startTime), endTime: listed(r.endTime) })) : []);
         setLoading(false);
       })
       .catch(() => {
@@ -67,7 +67,7 @@ export default function AvailabilityRangePicker({ projects }: { projects: Projec
   }, [selectedDate]);
 
   function addRange() {
-    setRanges([...ranges, { startTime: "09:00", endTime: "17:00" }]);
+    setRanges([...ranges, { startTime: "9:00", endTime: "17:00" }]);
   }
 
   function removeRange(idx: number) {
@@ -115,7 +115,13 @@ export default function AvailabilityRangePicker({ projects }: { projects: Projec
 
   return (
     <div>
-      <h1 className="text-xl font-bold text-gray-900 mb-6 dark:text-gray-50">My Availability</h1>
+      <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">My Availability</h1>
+      <p className="mt-1 mb-6 text-sm text-gray-500 dark:text-gray-400">
+        Your hours are in {zone ? zoneLabel(zone, new Date(`${selectedDate}T12:00:00Z`)) : "each project's timezone"}.{" "}
+        <Link href="/admin/settings" className="font-medium text-brand-600 underline hover:text-brand-700 dark:text-brand-300">
+          Change
+        </Link>
+      </p>
 
       {/* Date navigation */}
       <div className="flex items-center gap-4 mb-6">
@@ -172,30 +178,33 @@ export default function AvailabilityRangePicker({ projects }: { projects: Projec
                 {ranges.map((r, i) => (
                   <div key={i} className="flex items-center gap-3">
                     <select
+                      aria-label="From"
                       value={r.startTime}
                       onChange={(e) => updateRange(i, "startTime", e.target.value)}
                       className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
                     >
                       {TIME_OPTIONS.map((t) => (
                         <option key={`s-${t}`} value={t}>
-                          {formatTimeLabel(t)}
+                          {formatClock(t)}
                         </option>
                       ))}
                     </select>
                     <span className="text-sm text-gray-400 dark:text-gray-500">to</span>
                     <select
+                      aria-label="To"
                       value={r.endTime}
                       onChange={(e) => updateRange(i, "endTime", e.target.value)}
                       className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
                     >
-                      {TIME_OPTIONS.map((t) => (
+                      {END_OPTIONS.map((t) => (
                         <option key={`e-${t}`} value={t}>
-                          {formatTimeLabel(t)}
+                          {t === "24:00" ? "Midnight" : formatClock(t)}
                         </option>
                       ))}
                     </select>
                     <button
                       onClick={() => removeRange(i)}
+                      aria-label="Remove this time range"
                       className="p-2 text-gray-400 hover:text-red-500 transition-colors dark:text-gray-500"
                     >
                       <Trash2 className="w-4 h-4" />

@@ -11,6 +11,8 @@ import { bookingRefusal } from "@/lib/data/project-deletion";
 import type { BookingRefusal } from "@/lib/data/project-deletion";
 import type { Prisma } from "@prisma/client";
 import { signWaitlistClaimToken } from "@/lib/waitlist-claim-token";
+import { sessionFields } from "@/lib/session-email";
+import { isValidTimeZone, ownZone } from "@/lib/timezone";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
 
 export async function joinWaitlist(input: {
@@ -19,6 +21,7 @@ export async function joinWaitlist(input: {
   email: string;
   dateKey?: string;
   time?: string;
+  timezone?: string;
 }): Promise<{ ok: true; id: string } | { ok: false; reason: BookingRefusal }> {
   const refusal = await bookingRefusal(input.projectId);
   if (refusal) return { ok: false, reason: refusal };
@@ -30,6 +33,7 @@ export async function joinWaitlist(input: {
       email: input.email,
       dateKey: input.dateKey ?? null,
       time: input.time ?? null,
+      timezone: input.timezone && isValidTimeZone(input.timezone) ? input.timezone : null,
       status: "waiting",
     },
   });
@@ -66,7 +70,7 @@ export async function joinWaitlist(input: {
 export async function getWaitlistEntry(entryId: string) {
   return db.waitlistEntry.findUnique({
     where: { id: entryId },
-    include: { project: { select: { name: true, company: true, durationMinutes: true, status: true, deletedAt: true } } },
+    include: { project: { select: { name: true, company: true, durationMinutes: true, timezone: true, status: true, deletedAt: true } } },
   });
 }
 
@@ -159,18 +163,16 @@ export async function offerNextWaitlistEntry(
   });
 
   try {
-    const project = await db.project.findUnique({ where: { id: projectId }, select: { name: true, company: true } });
+    const project = await db.project.findUnique({ where: { id: projectId }, select: { name: true, company: true, timezone: true } });
     const template = await getActiveTemplate("waitlist_offer", projectId);
     const ctx = {
       participant_name: entry.name,
       project_name: project?.name ?? "",
       company_name: project?.company ?? "",
-      session_date: dateKey,
-      session_time: time,
+      ...sessionFields({ dateKey, time }, project?.timezone ?? "UTC", ownZone(entry.timezone, project?.timezone ?? "UTC")),
       booking_link: `${process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000"}/waitlist/claim/${entry.id}?token=${encodeURIComponent(claimToken)}`,
       company_logo: "",
       admin_name: "",
-      time_zone: "",
       meeting_link: "",
     };
     const rendered = renderTemplate(template, ctx);
@@ -246,7 +248,7 @@ export async function offerNextWaitlistEntry(
   return updated;
 }
 
-export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: number) {
+export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: number, timezone?: string) {
   const now = new Date();
   let entry;
   try {
@@ -288,6 +290,7 @@ export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: numb
       time: entry.time,
       participantName: entry.name,
       participantEmail: entry.email,
+      participantTimezone: timezone && isValidTimeZone(timezone) ? timezone : entry.timezone,
     });
   } catch (error) {
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "offered" } });

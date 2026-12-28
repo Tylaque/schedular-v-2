@@ -5,6 +5,8 @@ import { hoursUntilSession } from "@/lib/slotHelpers";
 import { getReminderSchedules } from "@/lib/data/reminder-schedules";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
+import { sessionFields } from "@/lib/session-email";
+import { ownZone } from "@/lib/timezone";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
 
 type ReminderResult = Record<string, number> & { checked: number; errors: number };
@@ -100,6 +102,7 @@ export async function sendReminders(): Promise<ReminderResult> {
       adminId: true,
       participantName: true,
       participantEmail: true,
+      participantTimezone: true,
       dateKey: true,
       time: true,
       project: {
@@ -150,10 +153,9 @@ export async function sendReminders(): Promise<ReminderResult> {
           participant_name: booking.participantName,
           project_name: booking.project.name ?? "",
           company_name: booking.project.company ?? "",
-          session_date: booking.dateKey,
-          session_time: booking.time,
+          // Only how the time reads. When a reminder is due never depends on this.
+          ...sessionFields(booking, tz, ownZone(booking.participantTimezone, tz)),
           admin_name: booking.admin.name ?? "",
-          time_zone: tz,
           meeting_link: `${baseUrl}/manage/${booking.id}`,
           booking_link: `${baseUrl}/book/${booking.project.slug}`,
           manage_booking_link: `${baseUrl}/manage/${booking.id}`,

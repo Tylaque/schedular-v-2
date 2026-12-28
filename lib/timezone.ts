@@ -115,3 +115,46 @@ export function zoneLabel(timeZone: string, at = new Date()): string {
   if (timeZone === "UTC" || !isValidTimeZone(timeZone)) return "UTC";
   return `${cityName(timeZone)} time (${offsetLabel(timeZone, at)})`;
 }
+
+/** A person's own timezone, or the project's when they haven't got a valid one. */
+export function ownZone(saved: string | null | undefined, projectZone: string): string {
+  return saved && isValidTimeZone(saved) ? saved : projectZone;
+}
+
+/** The local date and time of a moment, as { dateKey: "2027-01-05", time: "9:30" }. */
+export function localAt(ms: number, timeZone: string): { dateKey: string; time: string } {
+  const local = localNow(timeZone, new Date(ms));
+  return {
+    dateKey: local.toISOString().slice(0, 10),
+    time: `${local.getUTCHours()}:${String(local.getUTCMinutes()).padStart(2, "0")}`,
+  };
+}
+
+/** A session, stored in the project's local time, as someone in another timezone sees it. */
+export function sessionIn(dateKey: string, time: string, projectZone: string, viewerZone: string) {
+  const ms = sessionStartMs(dateKey, time, projectZone);
+  if (Number.isNaN(ms)) return { dateKey, time, zone: zoneLabel(projectZone) };
+  return { ...localAt(ms, viewerZone), zone: zoneLabel(viewerZone, new Date(ms)) };
+}
+
+/** "9:30" → "9:30 AM". "24:00" is midnight at the end of the day. */
+export function formatClock(time: string): string {
+  const [h, m] = time.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h % 24 < 12 ? "AM" : "PM"}`;
+}
+
+/** "2027-01-05" → "Tuesday, January 5, 2027". Short is "Tue, Jan 5", with the year only when it isn't this year. */
+export function formatDay(dateKey: string, length: "long" | "short" = "long"): string {
+  const day = new Date(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return dateKey;
+  const showYear = length === "long" || day.getUTCFullYear() !== new Date().getFullYear();
+  return day.toLocaleDateString("en-US", {
+    timeZone: "UTC", weekday: length, month: length, day: "numeric", ...(showYear ? { year: "numeric" } : {}),
+  });
+}
+
+/** "Tue, Jan 5 · 9:30 AM · Nairobi time (GMT+3)" */
+export function sessionLabel(dateKey: string, time: string, projectZone: string, viewerZone = projectZone): string {
+  const local = sessionIn(dateKey, time, projectZone, viewerZone);
+  return `${formatDay(local.dateKey, "short")} · ${formatClock(local.time)} · ${local.zone}`;
+}

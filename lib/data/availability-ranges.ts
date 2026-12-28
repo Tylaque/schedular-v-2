@@ -1,7 +1,6 @@
 import { db } from "@/lib/db";
-import { timesOverlap } from "@/lib/timeOverlap";
-import { hoursUntilSession } from "@/lib/slotHelpers";
-import { localTimeExists } from "@/lib/timezone";
+import { busyWindow, datesAround, hoursToWindows, isCovered, overlapsAny, windowFrom, type Window } from "@/lib/time-windows";
+import { formatClock, localAt, localTimeExists, ownZone, sessionStartMs } from "@/lib/timezone";
 import { DEMO_STAFF_IDS } from "@/lib/demo";
 import type { Prisma } from "@prisma/client";
 
@@ -23,11 +22,16 @@ function formatTime(minutes: number): string {
  * Returns null if valid, or a descriptive error string if not.
  */
 function validateRanges(ranges: { startTime: string; endTime: string }[]): string | null {
+  const isTime = (t: unknown) => typeof t === "string" && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
   for (let i = 0; i < ranges.length; i++) {
+    // "24:00" is midnight at the end of the day.
+    if (!isTime(ranges[i].startTime) || !(isTime(ranges[i].endTime) || ranges[i].endTime === "24:00")) {
+      return `Range ${i + 1}: choose a start and end time.`;
+    }
     const s = parseMinutes(ranges[i].startTime);
     const e = parseMinutes(ranges[i].endTime);
     if (s >= e) {
-      return `Range ${i + 1}: start time (${ranges[i].startTime}) must be before end time (${ranges[i].endTime}).`;
+      return `Range ${i + 1}: the start time must be before the end time.`;
     }
   }
 
@@ -38,7 +42,7 @@ function validateRanges(ranges: { startTime: string; endTime: string }[]): strin
 
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].s < sorted[i - 1].e) {
-      return `Ranges overlap: ${sorted[i - 1].startTime}–${sorted[i - 1].endTime} overlaps with ${sorted[i].startTime}–${sorted[i].endTime}.`;
+      return `Two ranges overlap: ${formatClock(sorted[i - 1].startTime)}–${formatClock(sorted[i - 1].endTime)} and ${formatClock(sorted[i].startTime)}–${formatClock(sorted[i].endTime)}.`;
     }
   }
 
@@ -109,41 +113,30 @@ export async function setAdminRangesForDate(
 /**
  * THE core cross-project matching function.
  *
- * Returns true if any of this admin's stored ranges for this dateKey
- * fully contains the window [time, time + durationMinutes).
- *
- * Called with each PROJECT's own durationMinutes at evaluation time —
- * the same stored ranges naturally produce different eligibility results
- * for a 30-minute-session project vs. a 60-minute-session project
- * checking the same day.
+ * Returns true if this admin's stored hours fully contain the slot, compared as
+ * real moments. Hours are in the admin's own timezone, or in the project's
+ * timezone when they haven't chosen one. `dateKey` is the slot's project date.
  */
 export async function isAdminAvailableForSlot(
   adminId: string,
+  slot: Window,
   dateKey: string,
-  time: string,
-  durationMinutes: number
+  projectTimezone: string,
+  client: Prisma.TransactionClient = db
 ): Promise<boolean> {
-  const slotStart = parseMinutes(time);
-  const slotEnd = slotStart + durationMinutes;
-
-  const ranges = await db.adminAvailabilityRange.findMany({
-    where: { adminId, dateKey },
+  const admin = await client.admin.findUnique({
+    where: { id: adminId },
+    select: { timezone: true, availabilityRanges: { where: { dateKey: datesAround(dateKey) } } },
   });
-
-  for (const range of ranges) {
-    const rangeStart = parseMinutes(range.startTime);
-    const rangeEnd = parseMinutes(range.endTime);
-    if (rangeStart <= slotStart && slotEnd <= rangeEnd) {
-      return true;
-    }
-  }
-
-  return false;
+  if (!admin) return false;
+  return isCovered(hoursToWindows(admin.availabilityRanges, ownZone(admin.timezone, projectTimezone)), slot);
 }
 
 export type TeamAvailabilityResult = {
   adminId: string;
   adminName: string;
+  /** The timezone their hours are in, or null for each project's own. */
+  timezone: string | null;
   projectNames: string[];
   projectIds: string[];
   ranges: { dateKey: string; startTime: string; endTime: string }[];
@@ -193,6 +186,7 @@ export async function getTeamAvailability(
     select: {
       id: true,
       name: true,
+      timezone: true,
       projectAssignments: {
         where: { project: { deletedAt: null, ...(scopeToOwnerId ? { ownerId: scopeToOwnerId } : {}) } },
         select: { project: { select: { name: true, id: true } } },
@@ -210,6 +204,7 @@ export async function getTeamAvailability(
   return admins.map((a) => ({
     adminId: a.id,
     adminName: a.name,
+    timezone: a.timezone,
     projectNames: a.projectAssignments.map((pa) => pa.project.name),
     projectIds: a.projectAssignments.map((pa) => pa.project.id),
     ranges: a.availabilityRanges.map((r) => ({
@@ -286,7 +281,7 @@ export async function getTeamAvailabilityWithCapacity(
   const bookings = await db.booking.findMany({
     where: {
       adminId: { in: adminIds },
-      dateKey: { gte: filters.fromDate, lte: filters.toDate },
+      dateKey: datesAround(filters.fromDate, filters.toDate),
       status: "confirmed",
     },
     select: {
@@ -294,25 +289,24 @@ export async function getTeamAvailabilityWithCapacity(
       projectId: true,
       dateKey: true,
       time: true,
-      project: { select: { durationMinutes: true, bufferMinutes: true, sessionCapacity: true } },
+      project: { select: { timezone: true, durationMinutes: true, bufferMinutes: true, sessionCapacity: true } },
     },
   });
 
-  // Index bookings by (adminId, dateKey)
-  const bookingsByAdminDate = new Map<string, typeof bookings>();
+  const bookingsByAdmin = new Map<string, typeof bookings>();
   for (const bk of bookings) {
-    const key = `${bk.adminId}|${bk.dateKey}`;
-    const list = bookingsByAdminDate.get(key) ?? [];
+    const list = bookingsByAdmin.get(bk.adminId) ?? [];
     list.push(bk);
-    bookingsByAdminDate.set(key, list);
+    bookingsByAdmin.set(bk.adminId, list);
   }
 
   return base.map((entry) => {
     const adminProjects = projectsByAdmin.get(entry.adminId) ?? [];
     const capacity: CapacitySlotInfo[] = [];
+    const adminBookings = bookingsByAdmin.get(entry.adminId) ?? [];
+    const busy = adminBookings.map(busyWindow);
 
     for (const range of entry.ranges) {
-      const dayBookings = bookingsByAdminDate.get(`${entry.adminId}|${range.dateKey}`) ?? [];
       const rangeStart = parseMinutes(range.startTime);
       const rangeEnd = parseMinutes(range.endTime);
 
@@ -331,44 +325,38 @@ export async function getTeamAvailabilityWithCapacity(
         for (const ap of adminProjects) {
           const proj = ap.project;
 
+          // The same moment on the project's own calendar and clock.
+          const hoursZone = ownZone(entry.timezone, proj.timezone);
+          if (!localTimeExists(range.dateKey, time, hoursZone)) continue;
+          const startMs = sessionStartMs(range.dateKey, time, hoursZone);
+          const local = localAt(startMs, proj.timezone);
+          const localMin = parseMinutes(local.time);
+
           // Check the slot fits within the project's daily hours
           const projStart = parseMinutes(proj.dailyStart);
           const projEnd = parseMinutes(proj.dailyEnd);
-          if (!(projStart <= m && m + step <= projEnd)) continue;
+          if (!(projStart <= localMin && localMin + step <= projEnd)) continue;
 
           // Weekend check
           if (!proj.includeWeekends) {
-            const [y, mo, d] = range.dateKey.split("-").map(Number);
+            const [y, mo, d] = local.dateKey.split("-").map(Number);
             const dow = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
             if (dow === 0 || dow === 6) continue;
           }
 
           // Min-notice gate
-          if (hoursUntilSession(range.dateKey, time, proj.timezone) < proj.minNoticeHours) continue;
-          if (!localTimeExists(range.dateKey, time, proj.timezone)) continue;
+          if ((startMs - Date.now()) / 3600000 < proj.minNoticeHours) continue;
 
           // Daily cap: count confirmed bookings for this admin+project+date
-          const projDayBookings = dayBookings.filter((bk) => bk.projectId === proj.id);
+          const projDayBookings = adminBookings.filter((bk) => bk.projectId === proj.id && bk.dateKey === local.dateKey);
           if (projDayBookings.length >= proj.maxSessionsPerAdminPerDay) continue;
 
           // Session capacity: count confirmed bookings for this project+slot
-          const slotBookings = dayBookings.filter(
-            (bk) => bk.projectId === proj.id && bk.time === time
-          );
+          const slotBookings = projDayBookings.filter((bk) => bk.time === local.time);
           if (slotBookings.length >= proj.sessionCapacity) continue;
 
           // Conflict check with existing bookings
-          const window = step + proj.bufferMinutes;
-          let hasConflict = false;
-          for (const eb of dayBookings) {
-            if (eb.adminId !== entry.adminId) continue;
-            const existingWindow = eb.project.durationMinutes + eb.project.bufferMinutes;
-            if (timesOverlap(time, window, eb.time, existingWindow)) {
-              hasConflict = true;
-              break;
-            }
-          }
-          if (hasConflict) continue;
+          if (overlapsAny(busy, windowFrom(startMs, step + proj.bufferMinutes))) continue;
 
           slotBookable = true;
           break;

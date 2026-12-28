@@ -24,6 +24,8 @@ import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
 import { createMeetingEvent, deleteMeetingEvent, updateMeetingEventTime } from "@/lib/graph/client";
 import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolConfigured } from "@/lib/zoom/client";
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
+import { sessionFields } from "@/lib/session-email";
+import { ownZone } from "@/lib/timezone";
 import { log } from "@/lib/log";
 import { sendIntegrationFailureAlert } from "@/lib/data/monitoring-alerts";
 import { signManageAdminToken } from "@/lib/manage-token";
@@ -86,7 +88,7 @@ async function notifyOwnerAndAudit(input: {
   try {
     const owner = await db.admin.findUnique({
       where: { id: input.project.ownerId! },
-      select: { email: true, name: true },
+      select: { email: true, name: true, timezone: true },
     });
     if (!owner?.email) return;
 
@@ -99,9 +101,7 @@ async function notifyOwnerAndAudit(input: {
       admin_name: owner.name ?? "",
       project_name: input.project.name,
       company_name: input.project.company,
-      session_date: input.booking.dateKey,
-      session_time: input.booking.time,
-      time_zone: input.project.timezone,
+      ...sessionFields(input.booking, input.project.timezone, ownZone(owner.timezone, input.project.timezone)),
       meeting_link: "No meeting link available yet — details will follow",
       booking_link: `${baseUrl}/book/${input.project.slug}`,
       manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageAdminToken(input.booking.id, owner.email))}`,

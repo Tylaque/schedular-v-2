@@ -141,6 +141,8 @@ model Admin {
   deactivatedAt      DateTime?
   deactivatedBy      String?
   notifyOnBooking    Boolean            @default(true)
+  // Empty: their saved hours are read in each project's timezone.
+  timezone           String?
   createdAt          DateTime            @default(now())
 }
 
@@ -391,6 +393,8 @@ model Booking {
   sessionTypeId         String?
   sessionType           SessionType? @relation(fields: [sessionTypeId], references: [id], onDelete: SetNull)
   sessionTypeName       String?
+  // For display only. dateKey and time are always in the project's timezone.
+  participantTimezone   String?
   createdAt             DateTime      @default(now())
 
   // No @@unique here — the old partial unique index (Booking_project_slot_confirmed_unique)
@@ -409,6 +413,7 @@ model WaitlistEntry {
   email            String
   dateKey          String?
   time             String?
+  timezone         String?
   status           WaitlistStatus @default(waiting)
   offeredAt        DateTime?
   expiresAt        DateTime?

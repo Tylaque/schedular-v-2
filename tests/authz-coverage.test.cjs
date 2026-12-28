@@ -15,10 +15,10 @@ const actionFiles = {
     "deleteCertificationAction", "setAdminCertificationsAction", "setProjectCertificationRequirementsAction",
     "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction", "reactivateSessionTypeAction",
     "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction", "syncZoomPoolAction",
-    "getZoomPoolStatusAction", "updateNotificationPreferencesAction", "getFilteredAvailabilityAction", "getManageLinkAction",
+    "getZoomPoolStatusAction", "updateNotificationPreferencesAction", "updateMyTimezoneAction", "getFilteredAvailabilityAction", "getManageLinkAction",
     "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction",
   ],
-  "app/manage/[bookingId]/actions.ts": ["requestManagePin", "verifyManagePin", "participantCancelAction", "participantRescheduleAction"],
+  "app/manage/[bookingId]/actions.ts": ["requestManagePin", "verifyManagePin", "participantCancelAction", "participantRescheduleAction", "saveParticipantTimezoneAction"],
 };
 
 const publicActions = new Set([
@@ -31,6 +31,7 @@ const tokenActions = new Set([
   "app/manage/[bookingId]/actions.ts::requestManagePin",
   "app/manage/[bookingId]/actions.ts::verifyManagePin",
   "app/manage/[bookingId]/actions.ts::participantCancelAction",
+  "app/manage/[bookingId]/actions.ts::saveParticipantTimezoneAction",
   "app/manage/[bookingId]/actions.ts::participantRescheduleAction",
 ]);
 const roleActions = new Set([
@@ -143,7 +144,7 @@ test("matrix registry covers every use-server export and every route handler", (
     return [key, policy];
   }));
   assert.ok([...classes.values()].every((value) => ["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].includes(value)));
-  assert.equal(classes.size, 73);
+  assert.equal(classes.size, 75);
   const counts = Object.fromEntries(["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].map((kind) => [kind, [...classes.values()].filter((value) => value === kind).length]));
   console.log("RAW coverage inventory:", JSON.stringify({
     actionFiles: Object.keys(actionFiles).length,

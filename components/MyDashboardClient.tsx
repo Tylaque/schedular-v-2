@@ -28,7 +28,7 @@ import DashboardSkeleton from "@/components/DashboardSkeleton";
 type Session = {
   id: string;
   dateKey: string;
-  time: string;
+  when: string;
   status: string;
   projectName: string;
   participantName: string;
@@ -42,21 +42,6 @@ type DashboardData = {
   completedSessions: Session[];
   relevantParticipants: { id: string; name: string; email: string; status: string; projectName: string }[];
 };
-
-function formatSessionLabel(dateKey: string, time: string): string {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  const dayLabel = date.toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-  const [hh, mm] = time.split(":").map(Number);
-  const period = hh >= 12 ? "PM" : "AM";
-  const hour = ((hh + 11) % 12) + 1;
-  return `${dayLabel} · ${hour}:${String(mm).padStart(2, "0")} ${period}`;
-}
 
 function addDaysKey(key: string, days: number): string {
   const [y, m, d] = key.split("-").map(Number);
@@ -249,7 +234,7 @@ export default function MyDashboardClient({ adminId }: { adminId: string }) {
                     {s.participantName}
                   </div>
                   <div className="dt-text-secondary" style={{ ...metaTextStyle, color: undefined }}>
-                    {formatSessionLabel(s.dateKey, s.time)} · {s.projectName}
+                    {s.when} · {s.projectName}
                   </div>
                 </div>
                 {s.meetingPlatform && (
@@ -340,7 +325,7 @@ export default function MyDashboardClient({ adminId }: { adminId: string }) {
                     {s.participantName}
                   </div>
                   <div className="dt-text-muted" style={{ ...metaTextStyle, color: undefined }}>
-                    {formatSessionLabel(s.dateKey, s.time)} · {s.projectName}
+                    {s.when} · {s.projectName}
                   </div>
                 </div>
                 {s.meetingPlatform && (

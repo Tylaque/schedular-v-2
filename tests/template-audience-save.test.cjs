@@ -106,7 +106,7 @@ test("an unsaved draft can be tested, and is only logged", async () => {
     assert.equal(log.status, "test");
     assert.equal(log.templateId, null);
     assert.equal(log.subject, "For Jane Doe");
-    assert.equal(log.renderedBody, "<p>2026-07-20</p>");
+    assert.equal(log.renderedBody, "<p>Monday, July 20, 2026</p>");
     assert.equal(globalThis.__AUTH_MATRIX__.emailSends.length, sentBefore);
   } finally {
     await db.auditLog.deleteMany({ where: { entityType: "NotificationLog", entityId: log.id } });

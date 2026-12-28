@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
+import { zoneLabel } from "@/lib/timezone";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
 import { logNotification } from "@/lib/data/notifications";
 import type { ParticipantStatus, Prisma } from "@prisma/client";
@@ -147,7 +148,7 @@ export async function sendParticipantInvitation(participantId: string): Promise<
     project_name: participant.project.name,
     session_date: "",
     session_time: "",
-    time_zone: participant.project.timezone,
+    time_zone: zoneLabel(participant.project.timezone),
     meeting_link: "",
     booking_link: bookingLink,
     manage_booking_link: "",

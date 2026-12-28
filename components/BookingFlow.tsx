@@ -1,10 +1,9 @@
 "use client";
 
-import { useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Clock,
-  Globe,
   Video,
   ArrowLeft,
   Check,
@@ -15,10 +14,13 @@ import {
   Loader2,
 } from "lucide-react";
 import type { Project } from "@/lib/slotHelpers";
-import { sessionStartMs, zoneLabel } from "@/lib/timezone";
+import { formatDay, zoneLabel } from "@/lib/timezone";
+import { deviceTimezone } from "@/lib/timezone-options";
+import { slotsByDay, type Slot } from "@/lib/slots";
+import TimesShownIn from "@/components/TimesShownIn";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
 import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
-import { TimeSlotList, formatTime } from "@/components/SlotPicker";
+import { TimeSlotList } from "@/components/SlotPicker";
 
 type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
@@ -31,11 +33,6 @@ function pad(n: number) {
 }
 function dateKey(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-function addDays(d: Date, n: number) {
-  const r = new Date(d);
-  r.setDate(r.getDate() + n);
-  return r;
 }
 
 const MONTH_NAMES = [
@@ -62,8 +59,12 @@ export default function BookingFlow({
   const router = useRouter();
   const today = useMemo(() => new Date(), []);
   const [monthCursor, setMonthCursor] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
-  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
-  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  // The participant's own timezone: this device's, unless they choose another.
+  // Set after loading, so the server and browser never disagree.
+  const [zone, setZone] = useState(project.timezone);
+  // The chosen day as the participant sees it, which can differ from the project's.
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<Slot | null>(null);
   const [step, setStep] = useState<Step>("calendar");
   const [name, setName] = useState(prefillName ?? "");
   const [email, setEmail] = useState(prefillEmail ?? "");
@@ -83,37 +84,42 @@ export default function BookingFlow({
   const [emailPromptEmail, setEmailPromptEmail] = useState("");
   const [atLimit, setAtLimit] = useState(false);
 
+  useEffect(() => {
+    const device = deviceTimezone();
+    if (device) setZone(device);
+  }, []);
+
+  const days = useMemo(() => slotsByDay(availabilityState, project.timezone, zone), [availabilityState, project.timezone, zone]);
+
+  function changeZone(next: string) {
+    const nextDays = slotsByDay(availabilityState, project.timezone, next);
+    // Keep the same session selected; it may now fall on a different day.
+    const same = selectedSlot && Object.values(nextDays).flat().find((s) => s.startMs === selectedSlot.startMs);
+    setZone(next);
+    setSelectedSlot(same || null);
+    setSelectedDay(same ? same.day : selectedDay && nextDays[selectedDay] ? selectedDay : null);
+    if (same) setMonthCursor(new Date(Number(same.day.slice(0, 4)), Number(same.day.slice(5, 7)) - 1, 1));
+  }
+
   const daysInMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
   const firstDow = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1).getDay();
   const cells: (Date | null)[] = [];
   for (let i = 0; i < firstDow; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(monthCursor.getFullYear(), monthCursor.getMonth(), d));
 
-  const selectedSlots = selectedDateKey ? availabilityState[selectedDateKey] || [] : [];
-  // The "T00:00:00" keeps this the same day for people in every timezone.
-  const selectedDateObj = selectedDateKey ? new Date(selectedDateKey + "T00:00:00") : null;
+  const selectedSlots = selectedDay ? days[selectedDay] ?? [] : [];
   // The offset on the chosen day, which can differ from today's.
-  const tz = zoneLabel(
-    project.timezone,
-    selectedDateKey ? new Date(sessionStartMs(selectedDateKey, selectedTime ?? "12:00", project.timezone)) : today,
-  );
-
-  // Coarse day-level filter: grays out entire days where all slots fall within
-  // the notice window. The backend (getConsolidatedAvailability) now performs
-  // the real min-notice filtering per-slot using IANA-timezone-aware calculation,
-  // so this is a UX optimization — not the source of truth.
-  function isPast(d: Date) {
-    const cutoff = today.getTime() + project.minNoticeHours * 3600000;
-    return sessionStartMs(dateKey(d), "23:59", project.timezone) < cutoff;
-  }
+  const shownAt = new Date(selectedSlot?.startMs ?? selectedSlots[0]?.startMs ?? today.getTime());
+  const tz = zoneLabel(zone, shownAt);
 
   const handleConfirm = useCallback(async () => {
-    if (!selectedDateKey || !selectedTime || !name || !email) return;
+    if (!selectedSlot || !name || !email) return;
     setBookingState({ status: "loading" });
     const result = await confirmBookingAction({
       projectId: project.id,
-      dateKey: selectedDateKey,
-      time: selectedTime,
+      dateKey: selectedSlot.dateKey,
+      time: selectedSlot.time,
+      participantTimezone: zone,
       participantName: name,
       participantEmail: email,
       participantId,
@@ -133,15 +139,15 @@ export default function BookingFlow({
       setTimeout(() => {
         router.refresh();
         setStep("calendar");
-        setSelectedDateKey(null);
-        setSelectedTime(null);
+        setSelectedDay(null);
+        setSelectedSlot(null);
         setSelectedAdminId(null);
         setName("");
         setEmail("");
         setBookingState({ status: "idle" });
       }, 2500);
     }
-  }, [selectedDateKey, selectedTime, name, email, project.id, router, participantId, selectedAdminId]);
+  }, [selectedSlot, zone, name, email, project.id, router, participantId, selectedAdminId]);
 
   // Only Teams bookings get a calendar invite, and a link may not exist yet.
   const onTheirWay = calendarInviteSent
@@ -152,8 +158,8 @@ export default function BookingFlow({
 
   function resetAll() {
     setStep("calendar");
-    setSelectedDateKey(null);
-    setSelectedTime(null);
+    setSelectedDay(null);
+    setSelectedSlot(null);
     setName("");
     setEmail("");
     setSelectedAdminId(null);
@@ -185,7 +191,7 @@ export default function BookingFlow({
 
   return (
     <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div className="w-full max-w-4xl bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700">
         {bookingState.status === "error" && errorMessage && (
           <div className="mx-6 mt-4 bg-red-50 dark:bg-red-900/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm">
             {errorMessage}
@@ -211,10 +217,7 @@ export default function BookingFlow({
                   {project.defaultSessionType.name}
                 </div>
               )}
-              <div className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200">
-                <Globe className="mt-0.5 w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                <span>Times are shown in {tz}</span>
-              </div>
+              <TimesShownIn zone={zone} at={shownAt} onChange={changeZone} />
             </div>
 
             <div className="p-6">
@@ -300,15 +303,13 @@ export default function BookingFlow({
                       {cells.map((d, i) => {
                         if (!d) return <div key={i} />;
                         const key = dateKey(d);
-                        const slots = availabilityState[key] || [];
-                        const hasAvailRow = key in availabilityState;
-                        const disabled = !hasAvailRow || isPast(d);
-                        const selected = key === selectedDateKey;
+                        const disabled = !days[key];
+                        const selected = key === selectedDay;
                         return (
                           <button
                             key={i}
                             disabled={disabled}
-                            onClick={() => { setSelectedDateKey(key); setSelectedTime(null); }}
+                            onClick={() => { setSelectedDay(key); setSelectedSlot(null); }}
                             className={
                               "aspect-square rounded-lg text-sm flex items-center justify-center transition-colors " +
                               (selected
@@ -327,14 +328,12 @@ export default function BookingFlow({
 
                   <div>
                     <div className="text-sm font-semibold text-gray-900 dark:text-gray-50 mb-3">
-                      {selectedDateObj
-                        ? selectedDateObj.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
-                        : "Pick a date"}
+                      {selectedDay ? formatDay(selectedDay, "short") : "Pick a date"}
                     </div>
-                    {!selectedDateObj && (
+                    {!selectedDay && (
                       <p className="text-sm text-gray-400 dark:text-gray-500">Select a highlighted day to see open times.</p>
                     )}
-                    {selectedDateObj && selectedSlots.length === 0 && (
+                    {selectedDay && selectedSlots.length === 0 && (
                       <div>
                         {wlSubmitted ? (
                           <p className="text-sm text-green-600 dark:text-green-300 font-medium">You're on the waitlist! We'll email you if a slot opens up.</p>
@@ -357,7 +356,7 @@ export default function BookingFlow({
                               disabled={!wlName || !wlEmail || wlLoading}
                               onClick={async () => {
                                 setWlLoading(true);
-                                const joined = await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDateKey! });
+                                const joined = await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDay!, timezone: zone });
                                 setWlLoading(false);
                                 if (joined.ok) setWlSubmitted(true);
                                 else setBookingState({ status: "error", reason: joined.reason });
@@ -371,11 +370,11 @@ export default function BookingFlow({
                       </div>
                     )}
                     <TimeSlotList
-                      times={selectedSlots}
-                      selectedTime={selectedTime}
-                      onSelectTime={setSelectedTime}
+                      slots={selectedSlots}
+                      selected={selectedSlot}
+                      onSelect={setSelectedSlot}
                     />
-                    {selectedTime && (
+                    {selectedSlot && (
                       <button
                         onClick={() => setStep(project.assignmentMode === "PARTICIPANT_CHOICE" ? "admin" : "details")}
                         className="mt-4 w-full bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold rounded-lg py-2.5"
@@ -388,20 +387,20 @@ export default function BookingFlow({
                 </>
               )}
 
-              {step === "admin" && selectedDateKey && selectedTime && (
+              {step === "admin" && selectedSlot && (
                 <div className="max-w-sm mx-auto">
                   <button
-                    onClick={() => { setStep("calendar"); setSelectedTime(null); }}
+                    onClick={() => { setStep("calendar"); setSelectedSlot(null); }}
                     className="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 mb-4"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                   <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime && formatTime(selectedTime)}, {tz}
+                    {selectedSlot && `${formatDay(selectedSlot.day)} · ${selectedSlot.label}, ${tz}`}
                   </div>
                   <h3 className="font-bold text-gray-900 dark:text-gray-50 mb-4">Choose your interviewer</h3>
                   <div className="flex flex-col gap-2">
-                    {(slotAdminMap?.[selectedDateKey]?.[selectedTime] ?? []).map((admin) => (
+                    {(slotAdminMap?.[selectedSlot.dateKey]?.[selectedSlot.time] ?? []).map((admin) => (
                       <button
                         key={admin.id}
                         onClick={() => {
@@ -421,7 +420,7 @@ export default function BookingFlow({
                         <span className="font-medium text-gray-900 dark:text-gray-50">{admin.name}</span>
                       </button>
                     ))}
-                    {(slotAdminMap?.[selectedDateKey]?.[selectedTime] ?? []).length === 0 && (
+                    {(slotAdminMap?.[selectedSlot.dateKey]?.[selectedSlot.time] ?? []).length === 0 && (
                       <p className="text-sm text-gray-400 dark:text-gray-500">No interviewers available for this slot.</p>
                     )}
                   </div>
@@ -437,7 +436,7 @@ export default function BookingFlow({
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                   <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime && formatTime(selectedTime)}, {tz}
+                    {selectedSlot && `${formatDay(selectedSlot.day)} · ${selectedSlot.label}, ${tz}`}
                   </div>
                   <h3 className="font-bold text-gray-900 dark:text-gray-50 mb-4">Enter your details</h3>
                   <div className="flex flex-col gap-3">
@@ -491,11 +490,11 @@ export default function BookingFlow({
                 <div className="font-bold text-gray-900 dark:text-gray-50 mb-3">{project.name}</div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
                   <CalendarDays className="w-4 h-4 text-gray-400 dark:text-gray-500" />
-                  {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                  {selectedSlot && formatDay(selectedSlot.day)}
                 </div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
                   <Clock className="w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                  {selectedTime && formatTime(selectedTime)} · {project.durationMinutes} min · {tz}
+                  {selectedSlot?.label} · {project.durationMinutes} min · {tz}
                 </div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
                   <Users className="w-4 h-4 text-gray-400 dark:text-gray-500" />
