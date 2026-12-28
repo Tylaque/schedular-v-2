@@ -448,6 +448,26 @@ export async function pickAvailableAdmin(
   return picked;
 }
 
+/**
+ * Picks a free interviewer and holds them until the transaction ends, so two
+ * bookings can't both have them. "busy" means someone is free, but other
+ * bookings kept us waiting for them.
+ */
+async function holdAvailableAdmin(
+  projectId: string, dateKey: string, time: string, tx: Prisma.TransactionClient
+): Promise<AdminInfo | "busy" | null> {
+  let busy = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    busy = false;
+    const picked = await pickAvailableAdmin(projectId, dateKey, time, tx);
+    if (!picked) break;
+    if (!(await acquireAdvisoryLock(tx, `badm:${picked.id}`))) { busy = true; continue; }
+    // They may have been booked while we waited.
+    if (await isAdminEligibleForSlot(projectId, picked.id, dateKey, time, tx)) return picked;
+  }
+  return busy ? "busy" : null;
+}
+
 export type AdminInfoBrief = { id: string; name: string; initials: string };
 
 export async function getSlotAdminMap(
@@ -681,26 +701,10 @@ export async function createBooking(input: {
           }
         } else {
           // AUTO mode (default): system picks the admin. Any passed adminId is ignored.
-          let busy = false; // someone is free, but other bookings kept us waiting for them
-          for (let attempt = 0; attempt < 3; attempt++) {
-            const picked = await pickAvailableAdmin(
-              input.projectId,
-              input.dateKey,
-              input.time,
-              tx
-            );
-            busy = false;
-            if (!picked) break;
-            const adminLocked = await acquireAdvisoryLock(tx, `badm:${picked.id}`);
-            if (!adminLocked) { busy = true; continue; }
-            if (await isAdminEligibleForSlot(input.projectId, picked.id, input.dateKey, input.time, tx)) {
-              admin = picked;
-              break;
-            }
-          }
-          if (!admin) {
-            return { ok: false as const, reason: busy ? "busy" as const : "no_admin_available" as const };
-          }
+          const held = await holdAvailableAdmin(input.projectId, input.dateKey, input.time, tx);
+          if (held === "busy") return { ok: false as const, reason: "busy" as const };
+          if (!held) return { ok: false as const, reason: "no_admin_available" as const };
+          admin = held;
         }
 
         await tx.participant.upsert({
@@ -878,7 +882,7 @@ type RescheduleOk = {
   oldBooking: { id: string; adminId: string; dateKey: string; time: string };
   newBooking: { id: string; adminId: string; dateKey: string; time: string };
 };
-type RescheduleErr = { ok: false; reason: "not_found" | "already_resolved" | "slot_full" | "no_admin_available" | "project_archived" };
+type RescheduleErr = { ok: false; reason: "not_found" | "already_resolved" | "slot_full" | "no_admin_available" | "project_archived" | "busy" };
 type RescheduleResult = RescheduleOk | RescheduleErr;
 
 export async function rescheduleBookingTime(
@@ -896,6 +900,10 @@ export async function rescheduleBookingTime(
 
   try {
     const result: RescheduleResult = await db.$transaction(async (tx): Promise<RescheduleResult> => {
+      // The same locks as a new booking, so neither can take the other's place.
+      if (!(await acquireAdvisoryLock(tx, `bslot:${original.projectId}|${newDateKey}|${newTime}`))) {
+        return { ok: false as const, reason: "busy" as const };
+      }
       if (!(await lockLiveProject(tx, original.projectId))) return { ok: false as const, reason: "not_found" as const };
 
       const project = await tx.project.findUnique({
@@ -923,17 +931,16 @@ export async function rescheduleBookingTime(
       }
 
       let targetAdminId = original.adminId;
-      if (options?.keepSameAdminIfPossible) {
-        const sameOk = await isAdminEligibleForSlot(original.projectId, original.adminId, newDateKey, newTime, tx, original.id);
-        if (!sameOk) {
-          const picked = await pickAvailableAdmin(original.projectId, newDateKey, newTime, tx);
-          if (!picked) return { ok: false as const, reason: "no_admin_available" as const };
-          targetAdminId = picked.id;
-        }
-      } else {
-        const picked = await pickAvailableAdmin(original.projectId, newDateKey, newTime, tx);
-        if (!picked) return { ok: false as const, reason: "no_admin_available" as const };
-        targetAdminId = picked.id;
+      if (options?.keepSameAdminIfPossible && !(await acquireAdvisoryLock(tx, `badm:${original.adminId}`))) {
+        return { ok: false as const, reason: "busy" as const };
+      }
+      const keepAdmin = options?.keepSameAdminIfPossible
+        && await isAdminEligibleForSlot(original.projectId, original.adminId, newDateKey, newTime, tx, original.id);
+      if (!keepAdmin) {
+        const held = await holdAvailableAdmin(original.projectId, newDateKey, newTime, tx);
+        if (held === "busy") return { ok: false as const, reason: "busy" as const };
+        if (!held) return { ok: false as const, reason: "no_admin_available" as const };
+        targetAdminId = held.id;
       }
 
       // Read here, not earlier, in case its meeting was only just created.
@@ -966,8 +973,8 @@ export async function rescheduleBookingTime(
 
       return { ok: true as const, oldBooking: { id: original.id, adminId: original.adminId, dateKey: original.dateKey, time: original.time }, newBooking };
     }, {
-      isolationLevel: "Serializable",
-      maxWait: 5000,
+      isolationLevel: "ReadCommitted", // so checks made after a lock see what was just booked
+      maxWait: 15000,
       timeout: 10000,
     });
 
@@ -1019,6 +1026,7 @@ export async function rescheduleBookingTime(
     if (err?.code === "P2002" || isSerializationConflict(err)) {
       return { ok: false, reason: "slot_full" };
     }
+    if (err?.code === "P2028") return { ok: false, reason: "busy" }; // no turn in time; nothing changed
     throw err;
   }
 }

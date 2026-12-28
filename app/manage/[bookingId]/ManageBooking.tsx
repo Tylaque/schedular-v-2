@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Loader2, CheckCircle, XCircle, Video } from "lucide-react";
 import { participantCancelAction, participantRescheduleAction, saveParticipantTimezoneAction } from "./actions";
@@ -30,6 +30,8 @@ type Project = {
   durationMinutes: number;
   slug: string;
 };
+
+const TOO_MANY = "Lots of changes are coming from your network. Please try again in 15 minutes.";
 
 export default function ManageBooking({
   booking,
@@ -70,6 +72,9 @@ export default function ManageBooking({
   const [rescheduling, setRescheduling] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [rescheduledNotice, setRescheduledNotice] = useState(showRescheduleBanner);
+  // The message is at the top, but the buttons can be far below it.
+  const messageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (message) messageRef.current?.focus(); }, [message]);
 
   function changeZone(next: string) {
     const same = selectedSlot && toSlot(selectedSlot.dateKey, selectedSlot.time, project.timezone, next);
@@ -83,9 +88,11 @@ export default function ManageBooking({
     setCancelling(true);
     setMessage(null);
     try {
-      const { cancelled } = await participantCancelAction(booking.id, manageToken);
+      const { cancelled, reason } = await participantCancelAction(booking.id, manageToken);
       setMessage(cancelled
         ? { type: "success", text: "Your booking has been cancelled." }
+        : reason === "rate_limited"
+        ? { type: "error", text: TOO_MANY }
         : { type: "error", text: "This booking has already been rescheduled or cancelled." });
       router.refresh();
     } catch (err: any) {
@@ -106,9 +113,18 @@ export default function ManageBooking({
       if (result.ok) {
         router.replace(`/manage/${result.newBookingId}?token=${result.token}&rescheduled=1`);
       } else {
+        const taken = result.reason === "slot_full" || result.reason === "no_admin_available";
+        if (taken) {
+          setSelectedSlot(null);
+          router.refresh(); // shows the times that are still free
+        }
         const reason =
-          result.reason === "slot_full"
-            ? "That slot is no longer available."
+          taken
+            ? "Sorry, that time has just been taken. Please pick another. Your current booking hasn't changed."
+            : result.reason === "rate_limited"
+            ? TOO_MANY
+            : result.reason === "busy"
+            ? "Lots of people are booking right now. Please try again in a moment."
             : result.reason === "already_resolved"
               ? "This booking has already been rescheduled or cancelled."
               : result.reason === "project_archived"
@@ -141,7 +157,7 @@ export default function ManageBooking({
         )}
 
         {message && (
-          <div className={`flex items-center gap-2 rounded-lg p-3 text-sm ${message.type === "success" ? "bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/40 dark:border-green-800 dark:text-green-300" : "bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/40 dark:border-red-800 dark:text-red-300"}`}>
+          <div ref={messageRef} tabIndex={-1} role="alert" className={`flex items-center gap-2 rounded-lg p-3 text-sm ${message.type === "success" ? "bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/40 dark:border-green-800 dark:text-green-300" : "bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/40 dark:border-red-800 dark:text-red-300"}`}>
             {message.type === "success" ? <CheckCircle className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
             {message.text}
           </div>

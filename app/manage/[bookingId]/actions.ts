@@ -8,6 +8,7 @@ import { hoursUntilSession } from "@/lib/slotHelpers";
 import { isValidTimeZone } from "@/lib/timezone";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { networkLimitReached } from "@/lib/public-limit";
 import { checkRateLimit, checkRateLimitForIpAndAccount, getClientIp } from "@/lib/rate-limit";
 import { signManageAdminToken, signManageToken } from "@/lib/manage-token";
 import { createVerificationPin, verifyPin } from "@/lib/pin";
@@ -195,12 +196,8 @@ export async function verifyManagePin(
 }
 
 /** `cancelled` is false if the booking was already cancelled or moved, so nothing changed. */
-export async function participantCancelAction(bookingId: string, token?: string): Promise<{ cancelled: boolean }> {
-  const hdrs = await headers();
-  const ip = getClientIp(hdrs);
-  if (!checkRateLimit(`manage-cancel:${ip}`, 5, 15 * 60 * 1000)) {
-    throw new Error("Too many requests. Please try again later.");
-  }
+export async function participantCancelAction(bookingId: string, token?: string): Promise<{ cancelled: boolean; reason?: "rate_limited" }> {
+  if (await networkLimitReached("manage-cancel")) return { cancelled: false, reason: "rate_limited" };
 
   const access = await authorizeManageMutation(bookingId, token);
 
@@ -237,11 +234,7 @@ export async function participantRescheduleAction(
   token?: string,
   timezone?: string
 ): Promise<{ ok: true; newBookingId: string; token: string } | { ok: false; reason: string }> {
-  const hdrs = await headers();
-  const ip = getClientIp(hdrs);
-  if (!checkRateLimit(`manage-reschedule:${ip}`, 5, 15 * 60 * 1000)) {
-    throw new Error("Too many requests. Please try again later.");
-  }
+  if (await networkLimitReached("manage-reschedule")) return { ok: false, reason: "rate_limited" };
 
   let access: Awaited<ReturnType<typeof authorizeManageMutation>>;
   try {
