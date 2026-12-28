@@ -822,7 +822,6 @@ export async function cancelBooking(bookingId: string, actor?: { actorType: stri
     time: booking.time,
     adminId: booking.adminId,
   }, {
-    booking_link: `${baseUrl}/manage/${booking.id}`,
     manage_booking_link: `${baseUrl}/manage/${booking.id}`,
   }).catch(() => {});
 

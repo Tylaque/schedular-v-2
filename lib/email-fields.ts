@@ -245,7 +245,7 @@ export function findProblems(category: string, subject: string, bodyHtml: string
     .map((rule) => rule.message);
 
   // Older templates use links that this email receives but the menu no longer
-  // offers, because they open the manage page rather than what the name says.
+  // offers, because some open the manage page rather than what the name says.
   const alsoSupplied = ["reminder", "reschedule_notice", "cancellation_notice"].includes(category)
     ? ["booking_link", "meeting_link"]
     : [];

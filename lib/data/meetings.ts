@@ -26,7 +26,7 @@ import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolCo
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
 import { log } from "@/lib/log";
 import { sendIntegrationFailureAlert } from "@/lib/data/monitoring-alerts";
-import { signManageToken } from "@/lib/manage-token";
+import { signManageAdminToken } from "@/lib/manage-token";
 import type { ZoomAccount } from "@prisma/client";
 
 
@@ -104,7 +104,7 @@ async function notifyOwnerAndAudit(input: {
       time_zone: input.project.timezone,
       meeting_link: "No meeting link available yet — details will follow",
       booking_link: `${baseUrl}/book/${input.project.slug}`,
-      manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageToken(input.booking.id, owner.email))}`,
+      manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageAdminToken(input.booking.id, owner.email))}`,
       company_logo: "",
       meeting_platform_label: input.fellBackToTeams ? "Microsoft Teams" : "Zoom",
       no_meeting_link: "true",

@@ -18,6 +18,8 @@ const { inviteAssociate } = require("../lib/data/admins.ts");
 const { setAdminRangesForDate } = require("../lib/data/availability-ranges.ts");
 const ProjectUnavailable = require("../components/ProjectUnavailable.tsx").default;
 const BookPage = require("../app/book/[project]/page.tsx").default;
+const ManagePage = require("../app/manage/[bookingId]/page.tsx").default;
+const ManageBooking = require("../app/manage/[bookingId]/ManageBooking.tsx").default;
 const PersonalBookPage = require("../app/book/[project]/p/[participantId]/page.tsx").default;
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL;
@@ -46,7 +48,7 @@ async function makeProject(label, extra = {}) {
     ["admin_invitation", "admin"], ["zoom_fallback_to_teams", "super_admin"], ["zoom_pool_full_no_fallback", "super_admin"],
   ];
   for (const [category, audience] of templates) {
-    await db.emailTemplate.create({ data: { category, audience, projectId: project.id, subject: `${category}/${audience}`, bodyHtml: '<a href="{{booking_link}}">Book</a>' } });
+    await db.emailTemplate.create({ data: { category, audience, projectId: project.id, subject: `${category}/${audience}`, bodyHtml: '<a href="{{booking_link}}">Book</a> <a href="{{manage_booking_link}}">View</a>' } });
   }
   return project;
 }
@@ -96,6 +98,35 @@ test("confirmations and Zoom alerts link to the booking page by its slug", async
   }
 });
 
+/** Opens the "View this session" link exactly as written in an email. */
+function openManageLink(message) {
+  const url = new URL(message.html.match(/href="([^"]+)"[^>]*>View</)[1].replace(/&amp;/g, "&"));
+  return ManagePage({ params: Promise.resolve({ bookingId: url.pathname.split("/").pop() }), searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) });
+}
+
+test("the owner's link opens the session, whether or not they also interview", async () => {
+  const times = { auto: "13:00", zoom: "14:00" };
+  for (const pref of ["auto", "zoom"]) {
+    const project = await makeProject(`owner-${pref}`, { meetingPlatformPreference: pref });
+    const from = runtime.emailSends.length;
+    const result = await book(project, times[pref]);
+    assert.equal(result.ok, true);
+    const mine = runtime.emailSends.slice(from).filter((m) => m.to === owner.email && /super_admin$/.test(m.subject));
+    assert.equal(mine.length, 3, "two confirmations and one Zoom alert");
+    for (const message of mine) {
+      const page = await openManageLink(message);
+      assert.equal(page.type, ManageBooking, message.subject);
+      assert.equal(page.props.booking.id, result.booking.id);
+    }
+    // Someone who stops owning the project, or is deactivated, loses the link.
+    await db.admin.update({ where: { id: owner.id }, data: { isActive: false } });
+    await assert.rejects(openManageLink(mine[0]), /NEXT_NOT_FOUND/);
+    await db.admin.update({ where: { id: owner.id }, data: { isActive: true } });
+    await db.project.update({ where: { id: project.id }, data: { ownerId: host.id } });
+    await assert.rejects(openManageLink(mine[0]), /NEXT_NOT_FOUND/);
+  }
+});
+
 test("reminders link to the booking page by its slug", async () => {
   const project = await makeProject("reminder", { reminderSchedules: { create: [{ hoursBefore: 1, label: "1h" }] } });
   const soon = new Date(Date.now() + 3600000);
@@ -104,7 +135,7 @@ test("reminders link to the booking page by its slug", async () => {
   assert.equal(links["reminder/participant"], `${BASE}/book/${project.slug}`);
 });
 
-test("the other emails keep the links they had", async () => {
+test("the other emails link to the right page", async () => {
   const project = await makeProject("others");
   const booking = await db.booking.create({ data: { projectId: project.id, adminId: host.id, participantName: "Pat", participantEmail: `move-${s}@example.test`, dateKey: day(5), time: "12:00" } });
 
@@ -114,7 +145,7 @@ test("the other emails keep the links they had", async () => {
   assert.equal(moved.links["reschedule_notice/participant"], `${BASE}/manage/${newId}`);
 
   const cancelled = await linksFrom(() => cancelBooking(newId), ["cancellation_notice/participant"], 3);
-  assert.equal(cancelled.links["cancellation_notice/participant"], `${BASE}/manage/${newId}`);
+  assert.equal(cancelled.links["cancellation_notice/participant"], `${BASE}/book/${project.slug}`, "\"Book a new time\" opens the booking page");
 
   const person = await db.participant.create({ data: { projectId: project.id, name: "Ivy", email: `ivy-${s}@example.test` } });
   const invited = await linksFrom(() => sendParticipantInvitation(person.id), ["participant_invitation/participant"]);
