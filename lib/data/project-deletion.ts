@@ -14,9 +14,17 @@ export function projectLabel(project: { name: string; deletedAt: Date | null }):
   return project.deletedAt ? `${project.name} (deleted)` : project.name;
 }
 
-export async function isProjectDeleted(slug: string): Promise<boolean> {
-  const row = await db.project.findFirst({ where: { slug, deletedAt: { not: null } }, select: { id: true } });
-  return row !== null;
+/**
+ * What to do with a booking link whose address isn't a live project's slug.
+ * Older emails used the project's id in its place.
+ */
+export async function resolveBookingLink(slugOrId: string): Promise<{ slug: string } | "deleted" | null> {
+  const project = await db.project.findFirst({
+    where: { OR: [{ slug: slugOrId }, { id: slugOrId }] },
+    select: { slug: true, deletedAt: true },
+  });
+  if (!project) return null;
+  return project.deletedAt ? "deleted" : { slug: project.slug };
 }
 
 /**

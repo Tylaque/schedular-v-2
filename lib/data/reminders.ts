@@ -103,7 +103,7 @@ export async function sendReminders(): Promise<ReminderResult> {
       dateKey: true,
       time: true,
       project: {
-        select: { name: true, company: true, timezone: true },
+        select: { slug: true, name: true, company: true, timezone: true },
       },
       admin: {
         select: { name: true },
@@ -155,7 +155,7 @@ export async function sendReminders(): Promise<ReminderResult> {
           admin_name: booking.admin.name ?? "",
           time_zone: tz,
           meeting_link: `${baseUrl}/manage/${booking.id}`,
-          booking_link: `${baseUrl}/book/${booking.projectId}`,
+          booking_link: `${baseUrl}/book/${booking.project.slug}`,
           manage_booking_link: `${baseUrl}/manage/${booking.id}`,
           company_logo: "",
           reminder_label: schedule.label,

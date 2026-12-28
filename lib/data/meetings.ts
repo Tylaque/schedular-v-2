@@ -34,6 +34,7 @@ export type ZoomFallbackReason = "zoom_pool_full_no_fallback" | "zoom_provision_
 
 type ProjectForProvision = {
   id: string;
+  slug: string;
   ownerId: string | null;
   name: string;
   company: string;
@@ -102,7 +103,7 @@ async function notifyOwnerAndAudit(input: {
       session_time: input.booking.time,
       time_zone: input.project.timezone,
       meeting_link: "No meeting link available yet — details will follow",
-      booking_link: `${baseUrl}/book/${input.project.id}`,
+      booking_link: `${baseUrl}/book/${input.project.slug}`,
       manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageToken(input.booking.id, owner.email))}`,
       company_logo: "",
       meeting_platform_label: input.fellBackToTeams ? "Microsoft Teams" : "Zoom",
@@ -296,6 +297,7 @@ export async function provisionMeeting(projectId: string, bookingId: string): Pr
       where: { id: projectId },
       select: {
         id: true,
+        slug: true,
         ownerId: true,
         name: true,
         company: true,
