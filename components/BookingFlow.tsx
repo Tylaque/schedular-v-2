@@ -26,10 +26,10 @@ type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" };
+  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" | "busy" };
 
 // Picking another time wouldn't help with these, so the form stays as it is.
-const KEEPS_FORM: string[] = ["rate_limited", "demo_limit_reached", "email_limit_reached", "check_details", "name_has_address"];
+const KEEPS_FORM: string[] = ["rate_limited", "demo_limit_reached", "email_limit_reached", "check_details", "name_has_address", "busy"];
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -195,6 +195,8 @@ export default function BookingFlow({
         ? "You've reached today's booking limit. Please try again tomorrow."
         : bookingState.reason === "check_details"
         ? "Please check your name and email address, then try again."
+        : bookingState.reason === "busy"
+        ? "Lots of people are booking right now. Please try again in a moment."
         : bookingState.reason === "name_has_address"
         ? NAME_HAS_ADDRESS
         : bookingState.reason === "too_short_notice"

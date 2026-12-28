@@ -153,7 +153,7 @@ async function isTeamMember(): Promise<boolean> {
 
 /** High enough for a whole office or classroom, which share one address, to book together. */
 async function networkLimitReached(action: "booking" | "waitlist"): Promise<boolean> {
-  return !checkRateLimit(`${action}:${getClientIp(await headers())}`, 30, 15 * 60 * 1000);
+  return !checkRateLimit(`${action}:${getClientIp(await headers())}`, 50, 15 * 60 * 1000);
 }
 
 export async function confirmBookingAction(input: {
@@ -168,7 +168,7 @@ export async function confirmBookingAction(input: {
   participantTimezone?: string;
 }): Promise<
   | { ok: true; adminName: string | null; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" | "busy" }
 > {
   if (!input.projectId) return { ok: false, reason: "project_unavailable" };
   const problem = participantProblem(input.participantName, input.participantEmail);
