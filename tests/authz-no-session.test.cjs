@@ -49,6 +49,7 @@ const cases = [
   ["syncZoomPoolAction", () => actions.syncZoomPoolAction()],
   ["getZoomPoolStatusAction", () => actions.getZoomPoolStatusAction()],
   ["updateNotificationPreferencesAction", () => actions.updateNotificationPreferencesAction(true)],
+  ["updateMyTimezoneAction", () => actions.updateMyTimezoneAction("Africa/Nairobi")],
   ["previewProjectDeletionAction", () => actions.previewProjectDeletionAction("project")],
   ["deleteProjectAction", () => actions.deleteProjectAction("project", "Name")],
   ["restoreProjectAction", () => actions.restoreProjectAction("project")],

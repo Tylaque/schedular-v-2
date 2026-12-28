@@ -14,6 +14,7 @@ import {
   statusDot,
   cardTitleStyle,
 } from "@/lib/design-tokens";
+import { formatClock } from "@/lib/timezone";
 
 type CalendarEvent = {
   id: string;
@@ -26,6 +27,8 @@ type CalendarEvent = {
   participantEmail: string;
   projectName: string;
   adminName: string;
+  /** The project's timezone, such as "Nairobi time (GMT+3)". */
+  zone: string;
 };
 
 type ViewMode = "day" | "week" | "month";
@@ -123,7 +126,7 @@ function EventChip({ ev }: { ev: CalendarEvent }) {
   return (
     <span
       className="dt-chip dt-text-secondary"
-      title={`${ev.time} ${ev.projectName} - ${ev.participantName}`}
+      title={`${formatClock(ev.time)}, ${ev.zone} · ${ev.projectName} · ${ev.participantName}`}
       style={{
         display: "flex",
         alignItems: "center",
@@ -146,7 +149,7 @@ function EventChip({ ev }: { ev: CalendarEvent }) {
         }}
       />
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {ev.time} {ev.projectName}
+        {formatClock(ev.time)} {ev.projectName}
       </span>
     </span>
   );
@@ -413,11 +416,11 @@ export default function CalendarView({
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                    <span className="dt-text-primary" style={{ fontSize: designTokens.type.body.size, fontWeight: 600 }}>{ev.time}</span>
+                    <span className="dt-text-primary" style={{ fontSize: designTokens.type.body.size, fontWeight: 600 }}>{formatClock(ev.time)}</span>
                     <span className="dt-text-secondary" style={{ fontSize: designTokens.type.body.size }}>{ev.projectName}</span>
                   </div>
                   <div className="dt-text-muted" style={{ fontSize: designTokens.type.caption.size, marginTop: 2 }}>
-                    {ev.adminName} · {ev.participantName}
+                    {ev.zone} · {ev.adminName} · {ev.participantName}
                   </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: designTokens.spacing.chipGap, flexShrink: 0 }}>
@@ -453,6 +456,9 @@ export default function CalendarView({
 
   return (
     <div style={dtScreenVars()}>
+      <p className="dt-text-muted" style={{ fontSize: designTokens.type.caption.size, marginBottom: 12 }}>
+        Times are in each project&apos;s timezone.
+      </p>
       {/* View mode toggle + navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="dt-chip" style={{ display: "flex", alignItems: "center", gap: 4, padding: 4, borderRadius: designTokens.radius.control }}>

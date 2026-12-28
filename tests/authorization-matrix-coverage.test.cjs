@@ -16,6 +16,7 @@ const manageActionAllowList = new Map([
   ["requestManagePin", "participant starts the PIN verification flow"],
   ["verifyManagePin", "participant proves the PIN before receiving a manage token"],
   ["participantCancelAction", "participant manage-token flow"],
+  ["saveParticipantTimezoneAction", "participant manage-token flow"],
   ["participantRescheduleAction", "participant manage-token flow"],
 ]);
 const routeAllowList = new Map([

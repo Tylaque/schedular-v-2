@@ -8,9 +8,10 @@ import { isAdminAvailableForSlot } from "@/lib/data/availability-ranges";
 import { bookingRefusal, lockLiveProject } from "@/lib/data/project-deletion";
 import { canParticipantReschedule } from "@/lib/project-booking";
 import { isAdminCertifiedForProject } from "@/lib/data/certifications";
-import { timesOverlap } from "@/lib/timeOverlap";
+import { busyWindow, datesAround, overlapsAny, windowFrom } from "@/lib/time-windows";
 import { hoursUntilSession } from "@/lib/slotHelpers";
-import { localTimeExists } from "@/lib/timezone";
+import { isValidTimeZone, localTimeExists, ownZone, sessionStartMs } from "@/lib/timezone";
+import { sessionFields } from "@/lib/session-email";
 import { signManageAdminToken } from "@/lib/manage-token";
 import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
 import { Resend } from "resend";
@@ -44,8 +45,8 @@ async function acquireAdvisoryLock(tx: Prisma.TransactionClient, key: string): P
 
 /**
  * Cross-project conflict check: returns true if the admin already has a
- * confirmed booking on this dateKey/time that overlaps with the proposed
- * slot, across ALL projects (not just the current one).
+ * confirmed booking that overlaps in real time with the proposed slot, across
+ * ALL projects (not just the current one), whatever timezone each one uses.
  *
  * Each existing booking's own project duration+buffer is used for the
  * overlap window — not the new project's rules.
@@ -54,8 +55,7 @@ export async function hasSchedulingConflict(
   adminId: string,
   dateKey: string,
   time: string,
-  newDurationMinutes: number,
-  newBufferMinutes: number,
+  project: { timezone: string; durationMinutes: number; bufferMinutes: number },
   excludeBookingId?: string,
   tx?: Prisma.TransactionClient
 ): Promise<boolean> {
@@ -64,25 +64,18 @@ export async function hasSchedulingConflict(
   const existingBookings = await client.booking.findMany({
     where: {
       adminId,
-      dateKey,
+      dateKey: datesAround(dateKey),
       status: "confirmed",
       ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
     },
     select: {
+      dateKey: true,
       time: true,
-      project: { select: { durationMinutes: true, bufferMinutes: true } },
+      project: { select: { timezone: true, durationMinutes: true, bufferMinutes: true } },
     },
   });
 
-  for (const b of existingBookings) {
-    const existingWindow = b.project.durationMinutes + b.project.bufferMinutes;
-    const newWindow = newDurationMinutes + newBufferMinutes;
-    if (timesOverlap(time, newWindow, b.time, existingWindow)) {
-      return true;
-    }
-  }
-
-  return false;
+  return overlapsAny(existingBookings.map(busyWindow), busyWindow({ dateKey, time, project }));
 }
 
 type AdminInfo = { id: string; name: string; initials: string };
@@ -119,6 +112,7 @@ async function sendNotification(
   category: BookingNotificationCategory,
   booking: BookingNotificationInput,
   extraCtx?: Record<string, string>,
+  previous?: { dateKey: string; time: string },
 ) {
   console.log(`[notify] ENTRY category=${category} bookingId=${booking.id} projectId=${booking.projectId}`);
   try {
@@ -129,7 +123,7 @@ async function sendNotification(
       }),
       db.admin.findUnique({
         where: { id: booking.adminId },
-        select: { id: true, name: true, email: true, role: true },
+        select: { id: true, name: true, email: true, role: true, timezone: true },
       }),
     ]);
     if (!project) { console.log(`[notify] ABORT project not found for projectId=${booking.projectId}`); return; }
@@ -146,6 +140,7 @@ async function sendNotification(
     let zoomAccountLabel = "";
     let zoomAccountEmail = "";
     let hasZoomAccount = false;
+    let participantTimezone: string | null = null;
     try {
       const bookingRecord = await db.booking.findUnique({
         where: { id: booking.id },
@@ -153,9 +148,11 @@ async function sendNotification(
           sessionType: { select: { classification: true } },
           meetingPlatform: true,
           zoomAccountId: true,
+          participantTimezone: true,
           zoomAccount: { select: { label: true, zoomEmail: true } },
         },
       });
+      participantTimezone = bookingRecord?.participantTimezone ?? null;
       isFeedback = bookingRecord?.sessionType?.classification === "FEEDBACK";
       const platform = bookingRecord?.meetingPlatform
         ?? (project?.meetingPlatformPreference !== "auto" ? project?.meetingPlatformPreference : null);
@@ -180,10 +177,7 @@ async function sendNotification(
       participant_email: booking.participantEmail,
       project_name: project.name ?? "",
       company_name: project.company ?? "",
-      session_date: booking.dateKey,
-      session_time: booking.time,
       admin_name: admin?.name ?? "",
-      time_zone: project.timezone ?? "",
       meeting_link: `${baseUrl}/manage/${booking.id}`,
       booking_link: `${baseUrl}/book/${project.slug}`,
       company_logo: "",
@@ -204,21 +198,21 @@ async function sendNotification(
       baseCtx.no_meeting_link = "";
     }
 
-    type Recipient = { email: string; role: EmailAudience; adminLink?: boolean };
+    type Recipient = { email: string; role: EmailAudience; timezone: string | null; adminLink?: boolean };
     const recipients: Recipient[] = [
-      { email: isDemo ? demoRecipientEmail("participant", booking.participantEmail) : booking.participantEmail, role: "participant" },
+      { email: isDemo ? demoRecipientEmail("participant", booking.participantEmail) : booking.participantEmail, role: "participant", timezone: participantTimezone },
     ];
 
     if (admin?.email) {
-      recipients.push({ email: admin.email, role: recipientRoleFor(admin), adminLink: true });
+      recipients.push({ email: admin.email, role: recipientRoleFor(admin), timezone: admin.timezone, adminLink: true });
     }
     if (project.ownerId) {
       const owner = await db.admin.findUnique({
         where: { id: project.ownerId },
-        select: { id: true, email: true, role: true, notifyOnBooking: true },
+        select: { id: true, email: true, role: true, notifyOnBooking: true, timezone: true },
       });
       if (owner?.email && owner.notifyOnBooking && owner.id !== admin?.id) {
-        recipients.push({ email: owner.email, role: recipientRoleFor(owner), adminLink: true });
+        recipients.push({ email: owner.email, role: recipientRoleFor(owner), timezone: owner.timezone, adminLink: true });
       }
     }
 
@@ -246,7 +240,8 @@ async function sendNotification(
     const resend = new Resend(resendApiKey);
 
     for (const recipient of dedupedRecipients) {
-      const ctx = { ...baseCtx };
+      // Everyone sees the session in their own timezone.
+      const ctx = { ...baseCtx, ...sessionFields(booking, project.timezone, ownZone(recipient.timezone, project.timezone), previous) };
       if (recipient.adminLink) {
         if (recipient.role === "admin" || recipient.role === "super_admin") {
           const adminToken = signManageAdminToken(booking.id, recipient.email);
@@ -319,6 +314,7 @@ export async function getEligibleAdmins(
   const project = await client.project.findFirst({
     where: { id: projectId, deletedAt: null },
     select: {
+      timezone: true,
       durationMinutes: true,
       bufferMinutes: true,
       maxSessionsPerAdminPerDay: true,
@@ -345,9 +341,10 @@ export async function getEligibleAdmins(
   for (const adminId of certifiedIds) {
     const available = await isAdminAvailableForSlot(
       adminId,
+      windowFrom(sessionStartMs(dateKey, time, project.timezone), project.durationMinutes),
       dateKey,
-      time,
-      project.durationMinutes
+      project.timezone,
+      client
     );
     if (available) rangeAvailable.push(adminId);
   }
@@ -377,7 +374,7 @@ export async function getEligibleAdmins(
 
   for (const adminId of rangeAvailable) {
     if (blockedAdmins.has(adminId)) continue;
-    const conflict = await hasSchedulingConflict(adminId, dateKey, time, project.durationMinutes, project.bufferMinutes, undefined, client);
+    const conflict = await hasSchedulingConflict(adminId, dateKey, time, project, undefined, client);
     if (conflict) blockedAdmins.add(adminId);
   }
 
@@ -494,6 +491,10 @@ type BookingOk = {
 type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" };
 type BookingResult = BookingOk | BookingErr;
 
+function validZoneOrNull(zone: unknown): string | null {
+  return typeof zone === "string" && isValidTimeZone(zone) ? zone : null;
+}
+
 export async function createBooking(input: {
   projectId: string;
   dateKey: string;
@@ -502,6 +503,7 @@ export async function createBooking(input: {
   participantEmail: string;
   adminId?: string;
   sessionTypeId?: string;
+  participantTimezone?: string | null;
 }): Promise<BookingResult> {
   if (typeof input.participantName !== "string" || input.participantName.length === 0 || input.participantName.length > 200 || /[<>]/.test(input.participantName) ||
       typeof input.participantEmail !== "string" || input.participantEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(input.participantEmail)) {
@@ -576,17 +578,17 @@ export async function createBooking(input: {
           }
         }
 
-        // Admin assignment is serialized per (admin, slot): two concurrent
-        // bookings must not both assign the same admin to the same slot time
-        // (including across projects), while different admins/slots proceed
-        // independently. After taking the admin's lock we re-validate because
+        // Admin assignment is serialized per admin: two concurrent bookings must
+        // not both assign the same admin to overlapping times. Projects can store
+        // the same moment under different dates and times, so the lock covers the
+        // admin rather than the slot; different admins proceed independently. After taking the admin's lock we re-validate because
         // the admin may have just been booked at this slot by another project.
         let admin: AdminInfo | null = null;
 
         if (project.assignmentMode === "PARTICIPANT_CHOICE" && input.adminId) {
           // PARTICIPANT_CHOICE: lock the participant's chosen admin, then
           // re-validate all five eligibility gates inside the lock.
-          const adminLocked = await acquireAdvisoryLock(tx, `badm:${input.adminId}|${input.dateKey}|${input.time}`);
+          const adminLocked = await acquireAdvisoryLock(tx, `badm:${input.adminId}`);
           if (adminLocked && await validateAdminChoice(input.projectId, input.adminId, input.dateKey, input.time, tx)) {
             const row = await tx.admin.findUnique({
               where: { id: input.adminId },
@@ -607,7 +609,7 @@ export async function createBooking(input: {
               tx
             );
             if (!picked) break;
-            const adminLocked = await acquireAdvisoryLock(tx, `badm:${picked.id}|${input.dateKey}|${input.time}`);
+            const adminLocked = await acquireAdvisoryLock(tx, `badm:${picked.id}`);
             if (!adminLocked) continue;
             if (await isAdminEligibleForSlot(input.projectId, picked.id, input.dateKey, input.time, tx)) {
               admin = picked;
@@ -666,6 +668,7 @@ export async function createBooking(input: {
             status: "confirmed",
             sessionTypeId: resolvedSessionTypeId,
             sessionTypeName: resolvedSessionTypeName,
+            participantTimezone: validZoneOrNull(input.participantTimezone),
           },
           select: { id: true, adminId: true, dateKey: true, time: true },
         });
@@ -840,11 +843,11 @@ export async function rescheduleBookingTime(
   bookingId: string,
   newDateKey: string,
   newTime: string,
-  options?: { keepSameAdminIfPossible?: boolean; actor?: { actorType: string; actorLabel: string } }
+  options?: { keepSameAdminIfPossible?: boolean; actor?: { actorType: string; actorLabel: string }; participantTimezone?: string }
 ): Promise<RescheduleResult> {
   const original = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true, teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true, calendarEventId: true, zoomMeetingId: true, meetingPlatform: true, zoomAccountId: true },
+    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true, teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true, calendarEventId: true, zoomMeetingId: true, meetingPlatform: true, zoomAccountId: true, participantTimezone: true },
   });
   if (!original) return { ok: false, reason: "not_found" };
   if (original.status !== "confirmed") return { ok: false, reason: "already_resolved" };
@@ -906,6 +909,7 @@ export async function rescheduleBookingTime(
           time: newTime,
           status: "confirmed",
           rescheduledFromId: original.id,
+          participantTimezone: validZoneOrNull(options?.participantTimezone) ?? original.participantTimezone,
           ...(original.calendarEventId
             ? { calendarEventId: original.calendarEventId }
             : {}),
@@ -962,9 +966,7 @@ export async function rescheduleBookingTime(
       }, {
         booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
         manage_booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
-        old_session_date: original.dateKey,
-        old_session_time: original.time,
-      }).catch(() => {});
+      }, { dateKey: original.dateKey, time: original.time }).catch(() => {});
 
       offerNextWaitlistEntry(original.projectId, original.dateKey, original.time).catch((err) => {
         console.error("Failed to offer waitlist after reschedule:", err);
@@ -998,7 +1000,7 @@ export async function isAdminEligibleForSlot(
   const client = tx ?? db;
   const project = await client.project.findFirst({
     where: { id: projectId, deletedAt: null },
-    select: { durationMinutes: true, bufferMinutes: true, maxSessionsPerAdminPerDay: true },
+    select: { timezone: true, durationMinutes: true, bufferMinutes: true, maxSessionsPerAdminPerDay: true },
   });
   if (!project) return false;
 
@@ -1014,7 +1016,8 @@ export async function isAdminEligibleForSlot(
   if (!(await isAdminCertifiedForProject(projectId, adminId, client))) return false;
 
   if (!skipAvailability) {
-    const available = await isAdminAvailableForSlot(adminId, dateKey, time, project.durationMinutes);
+    const slot = windowFrom(sessionStartMs(dateKey, time, project.timezone), project.durationMinutes);
+    const available = await isAdminAvailableForSlot(adminId, slot, dateKey, project.timezone, client);
     if (!available) return false;
   }
 
@@ -1026,7 +1029,7 @@ export async function isAdminEligibleForSlot(
   if (dayBookings.length >= project.maxSessionsPerAdminPerDay) return false;
 
   // Cross-project time-overlap check
-  const conflict = await hasSchedulingConflict(adminId, dateKey, time, project.durationMinutes, project.bufferMinutes, excludeBookingId, client);
+  const conflict = await hasSchedulingConflict(adminId, dateKey, time, project, excludeBookingId, client);
   if (conflict) return false;
 
   return true;

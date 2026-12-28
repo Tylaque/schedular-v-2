@@ -3,6 +3,7 @@ import { isSessionInPast } from "@/lib/slotHelpers";
 import { completePastConfirmedBookings, getBookingDisplayStatus } from "@/lib/data/booking-completion";
 import { bookingDateWindow, countRangeSlots } from "@/lib/data/availability";
 import { DEMO_SLUG, DEMO_STAFF_IDS } from "@/lib/demo";
+import { ownZone, sessionIn, sessionLabel, sessionStartMs, zoneLabel } from "@/lib/timezone";
 import type { ProjectStatus, Prisma } from "@prisma/client";
 
 /**
@@ -31,7 +32,7 @@ export function todayDateKeyInTimezone(timezone: string): string {
 
 /**
  * Counts today's confirmed sessions. Pass ownerId for org/project scope or
- * adminId to count a single admin's sessions.
+ * adminId to count a single admin's sessions, on their own calendar.
  */
 export async function countTodaySessions(opts: { ownerId?: string; adminId?: string }): Promise<number> {
   const { ownerId, adminId } = opts;
@@ -42,12 +43,13 @@ export async function countTodaySessions(opts: { ownerId?: string; adminId?: str
       ...(adminId ? { adminId } : {}),
       project: { deletedAt: null, ...(ownerId ? { ownerId } : { slug: { not: DEMO_SLUG } }) },
     },
-    select: { dateKey: true, project: { select: { timezone: true } } },
+    select: { dateKey: true, time: true, admin: { select: { timezone: true } }, project: { select: { timezone: true } } },
   });
 
   let count = 0;
   for (const b of bookings) {
-    if (b.dateKey === todayDateKeyInTimezone(b.project.timezone)) count++;
+    const zone = adminId ? ownZone(b.admin.timezone, b.project.timezone) : b.project.timezone;
+    if (sessionIn(b.dateKey, b.time, b.project.timezone, zone).dateKey === todayDateKeyInTimezone(zone)) count++;
   }
   return count;
 }
@@ -237,6 +239,8 @@ type AdminDashboardBooking = {
   projectName: string;
   participantName: string;
   meetingPlatform: "zoom" | "teams" | null;
+  /** The date and time in this person's own timezone, ready to show. */
+  when: string;
 };
 
 export async function getAdminDashboardData(
@@ -293,6 +297,10 @@ export async function getAdminDashboardData(
     orderBy: [{ dateKey: "asc" }, { time: "asc" }],
   });
 
+  // Real order: projects in different timezones store the same moment differently.
+  const startOf = (b: (typeof myBookings)[number]) => sessionStartMs(b.dateKey, b.time, b.project.timezone);
+  myBookings.sort((a, b) => startOf(a) - startOf(b));
+
   const sessions: AdminDashboardBooking[] = myBookings.map((b) => ({
     id: b.id,
     dateKey: b.dateKey,
@@ -308,6 +316,7 @@ export async function getAdminDashboardData(
     projectName: b.project.name,
     participantName: b.participantName,
     meetingPlatform: b.meetingPlatform,
+    when: sessionLabel(b.dateKey, b.time, b.project.timezone, ownZone(admin.timezone, b.project.timezone)),
   }));
 
   const upcomingSessions = sessions.filter((s) => s.displayStatus === "confirmed");
@@ -409,6 +418,7 @@ export async function getCalendarEvents(filters: CalendarFilters) {
     participantName: b.participantName,
     participantEmail: b.participantEmail,
     projectName: b.project.name,
+    zone: zoneLabel(b.project.timezone, new Date(sessionStartMs(b.dateKey, b.time, b.project.timezone) || Date.now())),
     adminName: b.admin.name,
   }));
 }

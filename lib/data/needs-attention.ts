@@ -12,6 +12,7 @@ export type FlaggedBooking = {
   adminEmail: string;
   projectName: string;
   projectSlug: string;
+  timezone: string;
 };
 
 /**
@@ -40,7 +41,7 @@ export async function listFlaggedBookings(ownerId?: string): Promise<FlaggedBook
       participantEmail: true,
       manualAttentionReason: true,
       admin: { select: { name: true, email: true } },
-      project: { select: { name: true, slug: true } },
+      project: { select: { name: true, slug: true, timezone: true } },
     },
     orderBy: [{ dateKey: "asc" }, { time: "asc" }],
   });
@@ -56,6 +57,7 @@ export async function listFlaggedBookings(ownerId?: string): Promise<FlaggedBook
     adminEmail: b.admin.email,
     projectName: b.project.name,
     projectSlug: b.project.slug,
+    timezone: b.project.timezone,
   }));
 }
 
@@ -89,6 +91,7 @@ export type FailedProvisioning = {
   meetingFallbackReason: string | null;
   projectName: string;
   projectSlug: string;
+  timezone: string;
 };
 
 /**
@@ -126,7 +129,7 @@ export async function listFailedProvisionings(ownerId?: string): Promise<FailedP
       zoomErrorDetail: true,
       teamsErrorDetail: true,
       meetingFallbackReason: true,
-      project: { select: { name: true, slug: true } },
+      project: { select: { name: true, slug: true, timezone: true } },
     },
     orderBy: [{ dateKey: "desc" }, { time: "desc" }],
   });
@@ -145,6 +148,7 @@ export async function listFailedProvisionings(ownerId?: string): Promise<FailedP
     meetingFallbackReason: b.meetingFallbackReason,
     projectName: b.project.name,
     projectSlug: b.project.slug,
+    timezone: b.project.timezone,
   }));
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
+import { formatClock } from "@/lib/timezone";
 
 
 type Mode = "admin-unavailable" | "date-shift";
@@ -280,6 +281,7 @@ export default function BulkReschedulePage() {
                 {autoCount} of {previewItems.length} bookings can be automatically resolved;
                 {" "}<span className="text-red-600 font-semibold dark:text-red-300">{manualCount} need manual attention</span>.
               </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Times are in {mode === "date-shift" ? "the" : "each"} project&apos;s timezone.</p>
             </div>
 
             <div className="overflow-x-auto border border-gray-200 rounded-lg bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
@@ -299,7 +301,7 @@ export default function BulkReschedulePage() {
                   {previewItems.map((item: any) => (
                     <tr key={item.bookingId} className="border-b border-gray-200 last:border-b-0 dark:border-gray-700">
                       <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{item.dateKey ?? item.oldDateKey}</td>
-                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{item.time}</td>
+                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{formatClock(item.time)}</td>
                       <td className="px-4 py-3 text-gray-700 dark:text-gray-200">{item.participantName}</td>
                       {mode === "date-shift" && <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{item.newDateKey}</td>}
                       <td className="px-4 py-3">

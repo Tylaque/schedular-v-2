@@ -105,3 +105,30 @@ test("a booking and a deletion at the same moment can never both succeed", async
     await db.admin.delete({ where: { id: admin.id } });
   }
 });
+
+test("two projects in different timezones can't book one interviewer for the same moment", async () => {
+  const s = randomUUID().slice(0, 8);
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const admin = await db.admin.create({ data: { name: "Shared", initials: "SH", email: `shared-${s}@example.test`, role: "org_owner", timezone: "Africa/Nairobi" } });
+  const make = (label, timezone) => db.project.create({ data: {
+    slug: `shared-${s}-${label}`, name: `Shared ${label}`, company: "Tests", description: "", durationMinutes: 30, availabilityPeriodDays: 30,
+    dailyStart: "00:00", dailyEnd: "24:00", includeWeekends: true, minNoticeHours: 0, timezone, bookingDeadlineDays: 0,
+    bufferMinutes: 0, maxSessionsPerAdminPerDay: 100, availabilityLockDate: new Date(Date.now() + 90 * 86400000),
+    brandingLogoInitial: "S", brandingPrimaryColor: "#111111", brandingSenderName: "T", status: "active",
+    admins: { create: [{ adminId: admin.id }] },
+  } });
+  try {
+    for (const n of [5, 6]) assert.equal((await setAdminRangesForDate(admin.id, day(n), [{ startTime: "0:00", endTime: "24:00" }])).ok, true);
+    const utc = await make("utc", "UTC");
+    const tokyo = await make("tokyo", "Asia/Tokyo");
+    // 16:00 UTC is 1:00 the next day in Tokyo, and so on.
+    for (let i = 0; i < 4; i++) {
+      const book = (project, dateKey, time) => createBooking({ projectId: project.id, dateKey, time, participantName: "P", participantEmail: `${project.slug}-${i}@example.test` });
+      const results = await Promise.all([book(utc, day(5), `${16 + i}:00`), book(tokyo, day(6), `${1 + i}:00`)]);
+      assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
+    }
+  } finally {
+    await db.project.deleteMany({ where: { slug: { startsWith: `shared-${s}` } } });
+    await db.admin.delete({ where: { id: admin.id } });
+  }
+});

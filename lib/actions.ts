@@ -154,6 +154,7 @@ export async function confirmBookingAction(input: {
   participantId?: string;
   adminId?: string;
   sessionTypeId?: string;
+  participantTimezone?: string;
 }): Promise<
   | { ok: true; adminName: string; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
   | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" }
@@ -419,6 +420,7 @@ export async function joinWaitlistAction(input: {
   email: string;
   dateKey?: string;
   time?: string;
+  timezone?: string;
 }) {
   if (!input.projectId || !input.email || !input.name) {
     throw new Error("Missing required fields");
@@ -436,12 +438,12 @@ export async function joinWaitlistAction(input: {
   return { ok: true as const };
 }
 
-export async function claimWaitlistOfferAction(entryId: string, token: string) {
+export async function claimWaitlistOfferAction(entryId: string, token: string, timezone?: string) {
   const verified = verifyWaitlistClaimToken(token, entryId);
   if (!verified) {
     return { ok: false as const, reason: "offer_expired" as const };
   }
-  const result = await claimWaitlistOffer(entryId, verified.expiresAtMs);
+  const result = await claimWaitlistOffer(entryId, verified.expiresAtMs, timezone);
   if (result.ok) {
     revalidatePath("/admin/waitlist");
   }
@@ -1147,6 +1149,15 @@ export async function updateNotificationPreferencesAction(enabled: boolean): Pro
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : "Unknown error" };
   }
+}
+
+export async function updateMyTimezoneAction(timezone: string): Promise<{ ok: boolean; reason?: string }> {
+  const actor = await requireActiveSession(() => null);
+  if (!actor || !("id" in actor)) return { ok: false, reason: "unauthorized" };
+  if (!isValidTimeZone(timezone)) return { ok: false, reason: TIMEZONE_ERROR };
+  await db.admin.update({ where: { id: actor.id }, data: { timezone } });
+  revalidatePath("/admin", "layout");
+  return { ok: true };
 }
 
 export async function getFilteredAvailabilityAction(

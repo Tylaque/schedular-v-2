@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
+import { formatDay, sessionLabel } from "@/lib/timezone";
 
 const STATUS_BADGE: Record<string, string> = {
   waiting: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200",
@@ -29,7 +30,7 @@ export type WaitlistEntryItem = {
   status: string;
 };
 
-export default function WaitlistClient({ entries }: { entries: WaitlistEntryItem[] }) {
+export default function WaitlistClient({ entries, timezone }: { entries: WaitlistEntryItem[]; timezone: string }) {
   const [search, setSearch] = useState("");
 
   const filteredEntries = useMemo(() => {
@@ -83,9 +84,8 @@ export default function WaitlistClient({ entries }: { entries: WaitlistEntryItem
                 </td>
                 <td className="px-4 py-3 text-gray-700 dark:text-gray-200">{entry.name}</td>
                 <td className="px-4 py-3 text-gray-700 dark:text-gray-200">{entry.email}</td>
-                <td className="px-4 py-3 text-gray-500 dark:text-gray-400">
-                  {entry.dateKey ?? "—"}
-                  {entry.time ? ` ${entry.time}` : ""}
+                <td className="px-4 py-3 text-gray-500 whitespace-nowrap dark:text-gray-400">
+                  {!entry.dateKey ? "—" : entry.time ? sessionLabel(entry.dateKey, entry.time, timezone) : formatDay(entry.dateKey, "short")}
                 </td>
                 <td className="px-4 py-3">
                   <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE[entry.status] ?? "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"}`}>

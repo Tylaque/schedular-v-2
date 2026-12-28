@@ -2,9 +2,8 @@ import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
 import { expireStaleOffers } from "@/lib/data/waitlist";
 import { getParticipantBookingCount } from "@/lib/data/bookings";
-import { timesOverlap } from "@/lib/timeOverlap";
-import { hoursUntilSession } from "@/lib/slotHelpers";
-import { localTimeExists, todayKeyIn } from "@/lib/timezone";
+import { busyWindow, datesAround, hoursToWindows, isCovered, overlapsAny, windowFrom, type Window } from "@/lib/time-windows";
+import { localTimeExists, ownZone, sessionStartMs, todayKeyIn } from "@/lib/timezone";
 
 export async function setAdminAvailabilityBulk(
   projectId: string,
@@ -66,7 +65,7 @@ export async function setAdminAvailabilityBulk(
  * Instead of reading from the old per-project AdminAvailability table, this
  * iterates over the project's assigned admins, loads their global availability
  * ranges, and generates candidate time slots within each admin's declared
- * free time on each date. A slot is bookable if:
+ * free time, compared as real moments so timezones can differ. A slot is bookable if:
  *  - At least one assigned admin has a range covering it (via isAdminAvailableForSlot)
  *  - The slot's current booking count is below sessionCapacity
  *  - No waitlist offer is pending for that slot
@@ -107,7 +106,7 @@ export async function getConsolidatedAvailability(
         admin: { isActive: true },
         ...(opts?.lockToAdminId ? { adminId: opts.lockToAdminId } : {}),
       },
-      select: { adminId: true },
+      select: { adminId: true, admin: { select: { timezone: true } } },
     }),
     db.projectCertificationRequirement.findMany({
       where: { projectId },
@@ -178,14 +177,13 @@ export async function getConsolidatedAvailability(
     db.adminAvailabilityRange.findMany({
       where: {
         adminId: { in: certifiedIds },
-        dateKey: { gte: fromDate, lte: toDate },
+        dateKey: datesAround(fromDate, toDate),
       },
-      orderBy: [{ dateKey: "asc" }, { startTime: "asc" }],
     }),
     db.booking.findMany({
       where: {
         adminId: { in: certifiedIds },
-        dateKey: { gte: fromDate, lte: toDate },
+        dateKey: datesAround(fromDate, toDate),
         status: "confirmed",
       },
       select: {
@@ -193,7 +191,7 @@ export async function getConsolidatedAvailability(
         time: true,
         adminId: true,
         projectId: true,
-        project: { select: { durationMinutes: true, bufferMinutes: true } },
+        project: { select: { timezone: true, durationMinutes: true, bufferMinutes: true } },
       },
     }),
   ]);
@@ -207,22 +205,17 @@ export async function getConsolidatedAvailability(
 
   const offeredSet = new Set(offeredSlots.map((s) => `${s.dateKey}|${s.time}`));
 
-  const rangesByDate: Record<string, { adminId: string; startTime: string; endTime: string }[]> = {};
-  for (const r of allRanges) {
-    if (!rangesByDate[r.dateKey]) rangesByDate[r.dateKey] = [];
-    rangesByDate[r.dateKey].push(r);
-  }
+  const zoneOf = new Map(projectAdmins.map((pa) => [pa.adminId, ownZone(pa.admin.timezone, project.timezone)]));
+  const interviewers = certifiedIds.map((adminId) => ({
+    adminId,
+    free: hoursToWindows(allRanges.filter((r) => r.adminId === adminId), zoneOf.get(adminId)!),
+    busy: [] as Window[],
+  }));
+  const busyOf = new Map(interviewers.map((i) => [i.adminId, i.busy]));
 
   const dailyCounts: Record<string, Record<string, number>> = {};
-  const bookingsByDate: Record<string, { adminId: string; time: string; duration: number; buffer: number }[]> = {};
   for (const b of adminBookings) {
-    if (!bookingsByDate[b.dateKey]) bookingsByDate[b.dateKey] = [];
-    bookingsByDate[b.dateKey].push({
-      adminId: b.adminId,
-      time: b.time,
-      duration: b.project.durationMinutes,
-      buffer: b.project.bufferMinutes,
-    });
+    busyOf.get(b.adminId)?.push(busyWindow(b));
     if (b.projectId === projectId) {
       if (!dailyCounts[b.dateKey]) dailyCounts[b.dateKey] = {};
       dailyCounts[b.dateKey][b.adminId] = (dailyCounts[b.dateKey][b.adminId] ?? 0) + 1;
@@ -238,7 +231,6 @@ export async function getConsolidatedAvailability(
     const day = d.getUTCDay();
     if (project.includeWeekends || (day !== 0 && day !== 6)) {
       const dateKey = fmtDate(d);
-      const dayBookings = bookingsByDate[dateKey] ?? [];
       const dayAdminCounts = dailyCounts[dateKey] ?? {};
 
       for (let m = startMin; m + step <= endMin; m += step) {
@@ -252,34 +244,14 @@ export async function getConsolidatedAvailability(
         // Min-notice gate: hide slots that fall within the project's notice window.
         // Uses the same IANA-timezone-aware calculation as the booking-time check
         // in createBooking (bookings.ts).
-        if (hoursUntilSession(dateKey, time, project.timezone) < project.minNoticeHours) continue;
+        const startMs = sessionStartMs(dateKey, time, project.timezone);
+        if ((startMs - Date.now()) / 3600000 < project.minNoticeHours) continue;
         if (!localTimeExists(dateKey, time, project.timezone)) continue;
 
-        const dateRanges = rangesByDate[dateKey] ?? [];
-        let slotBookable = false;
-        for (const r of dateRanges) {
-          const rangeStart = parseTime(r.startTime);
-          const rangeEnd = parseTime(r.endTime);
-          if (!(rangeStart <= m && m + step <= rangeEnd)) continue;
-
-          const adminDayCount = dayAdminCounts[r.adminId] ?? 0;
-          if (adminDayCount >= project.maxSessionsPerAdminPerDay) continue;
-
-          const newWindow = step + project.bufferMinutes;
-          let hasConflict = false;
-          for (const eb of dayBookings) {
-            if (eb.adminId !== r.adminId) continue;
-            const existingWindow = eb.duration + eb.buffer;
-            if (timesOverlap(time, newWindow, eb.time, existingWindow)) {
-              hasConflict = true;
-              break;
-            }
-          }
-          if (hasConflict) continue;
-
-          slotBookable = true;
-          break;
-        }
+        const slotBookable = interviewers.some(({ adminId, free, busy }) =>
+          isCovered(free, windowFrom(startMs, step)) &&
+          (dayAdminCounts[adminId] ?? 0) < project.maxSessionsPerAdminPerDay &&
+          !overlapsAny(busy, windowFrom(startMs, step + project.bufferMinutes)));
 
         if (slotBookable) {
           if (!map[dateKey]) map[dateKey] = [];
@@ -352,13 +324,14 @@ export async function countRangeSlots(opts: {
       dailyEnd: true,
       durationMinutes: true,
       includeWeekends: true,
+      timezone: true,
     },
   });
   if (!project) return { total: 0, byAdmin: {} };
 
   const projectAdmins = await db.projectAdmin.findMany({
     where: { projectId: opts.projectId, admin: { isActive: true } },
-    select: { adminId: true },
+    select: { adminId: true, admin: { select: { timezone: true } } },
   });
 
   const requiredCerts2 = await db.projectCertificationRequirement.findMany({
@@ -391,17 +364,16 @@ export async function countRangeSlots(opts: {
   const ranges = await db.adminAvailabilityRange.findMany({
     where: {
       adminId: { in: qualifiedIds },
-      dateKey: { gte: opts.fromDate, lte: opts.toDate },
+      dateKey: datesAround(opts.fromDate, opts.toDate),
     },
     select: { adminId: true, dateKey: true, startTime: true, endTime: true },
   });
 
-  const rangesByDate = new Map<string, { adminId: string; startMin: number; endMin: number }[]>();
-  for (const r of ranges) {
-    const list = rangesByDate.get(r.dateKey) ?? [];
-    list.push({ adminId: r.adminId, startMin: parseTime(r.startTime), endMin: parseTime(r.endTime) });
-    rangesByDate.set(r.dateKey, list);
-  }
+  const zoneOf = new Map(projectAdmins.map((pa) => [pa.adminId, ownZone(pa.admin.timezone, project.timezone)]));
+  const freeByAdmin = qualifiedIds.map((adminId) => ({
+    adminId,
+    free: hoursToWindows(ranges.filter((r) => r.adminId === adminId), zoneOf.get(adminId)!),
+  }));
 
   const startMin = parseTime(project.dailyStart);
   const endMin = parseTime(project.dailyEnd);
@@ -415,19 +387,17 @@ export async function countRangeSlots(opts: {
   while (d <= endD) {
     const day = d.getUTCDay();
     if (project.includeWeekends || (day !== 0 && day !== 6)) {
-      const dateRanges = rangesByDate.get(fmtDate(d));
-      if (dateRanges) {
-        for (let m = startMin; m + step <= endMin; m += step) {
-          const slotEnd = m + step;
-          let anyCovered = false;
-          for (const r of dateRanges) {
-            if (r.startMin <= m && slotEnd <= r.endMin) {
-              byAdmin[r.adminId] += 1;
-              anyCovered = true;
-            }
+      const dateKey = fmtDate(d);
+      for (let m = startMin; m + step <= endMin; m += step) {
+        const slot = windowFrom(sessionStartMs(dateKey, formatTime(m), project.timezone), step);
+        let anyCovered = false;
+        for (const { adminId, free } of freeByAdmin) {
+          if (isCovered(free, slot)) {
+            byAdmin[adminId] += 1;
+            anyCovered = true;
           }
-          if (anyCovered) total += 1;
         }
+        if (anyCovered) total += 1;
       }
     }
     d.setUTCDate(d.getUTCDate() + 1);

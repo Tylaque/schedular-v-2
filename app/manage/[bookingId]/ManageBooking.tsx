@@ -1,11 +1,14 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useMemo, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Loader2, CheckCircle, XCircle, Video } from "lucide-react";
-import { participantCancelAction, participantRescheduleAction } from "./actions";
+import { participantCancelAction, participantRescheduleAction, saveParticipantTimezoneAction } from "./actions";
 import { ARCHIVED_RESCHEDULE } from "@/lib/project-booking";
-import SlotPicker, { formatDate, formatTime } from "@/components/SlotPicker";
+import SlotPicker from "@/components/SlotPicker";
+import TimesShownIn from "@/components/TimesShownIn";
+import { slotsByDay, toSlot, type Slot } from "@/lib/slots";
+import { formatDay } from "@/lib/timezone";
 
 type Booking = {
   id: string;
@@ -33,6 +36,8 @@ export default function ManageBooking({
   manageToken,
   project,
   availability,
+  initialZone,
+  remembersZone,
   inPast,
   windowOpen,
   hoursLeft,
@@ -44,6 +49,9 @@ export default function ManageBooking({
   manageToken: string;
   project: Project;
   availability: Record<string, string[]>;
+  initialZone: string;
+  /** Participants' choice is saved with the booking. An admin's isn't. */
+  remembersZone: boolean;
   inPast: boolean;
   windowOpen: boolean;
   hoursLeft: number;
@@ -54,11 +62,22 @@ export default function ManageBooking({
   const router = useRouter();
   const [cancelling, setCancelling] = useState(false);
   const [showConfirmCancel, setShowConfirmCancel] = useState(false);
-  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
-  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [zone, setZone] = useState(initialZone);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<Slot | null>(null);
+  const days = useMemo(() => slotsByDay(availability, project.timezone, zone), [availability, project.timezone, zone]);
+  const current = toSlot(booking.dateKey, booking.time, project.timezone, zone);
   const [rescheduling, setRescheduling] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [rescheduledNotice, setRescheduledNotice] = useState(showRescheduleBanner);
+
+  function changeZone(next: string) {
+    const same = selectedSlot && toSlot(selectedSlot.dateKey, selectedSlot.time, project.timezone, next);
+    setZone(next);
+    setSelectedSlot(same);
+    setSelectedDay(same ? same.day : null);
+    if (remembersZone) saveParticipantTimezoneAction(booking.id, next, manageToken).catch(() => {});
+  }
 
   const handleCancel = useCallback(async () => {
     setCancelling(true);
@@ -76,12 +95,12 @@ export default function ManageBooking({
   }, [booking.id, manageToken, router]);
 
   const handleReschedule = useCallback(async () => {
-    if (!selectedDateKey || !selectedTime) return;
+    if (!selectedSlot) return;
     setRescheduling(true);
     setMessage(null);
     setRescheduledNotice(false);
     try {
-      const result = await participantRescheduleAction(booking.id, selectedDateKey, selectedTime, manageToken);
+      const result = await participantRescheduleAction(booking.id, selectedSlot.dateKey, selectedSlot.time, manageToken, zone);
       if (result.ok) {
         router.replace(`/manage/${result.newBookingId}?token=${result.token}&rescheduled=1`);
       } else {
@@ -102,7 +121,7 @@ export default function ManageBooking({
     } finally {
       setRescheduling(false);
     }
-  }, [booking.id, selectedDateKey, selectedTime, manageToken, router]);
+  }, [booking.id, selectedSlot, zone, manageToken, router]);
 
   const formatHoursLeft = hoursLeft > 0
     ? `${Math.floor(hoursLeft)}h${Math.floor((hoursLeft % 1) * 60) > 0 ? ` ${Math.floor((hoursLeft % 1) * 60)}m` : ""}`
@@ -135,11 +154,12 @@ export default function ManageBooking({
             <p className="text-sm text-gray-700 dark:text-gray-200"><span className="font-medium">Name:</span> {booking.participantName}</p>
             <p className="text-sm text-gray-700 dark:text-gray-200"><span className="font-medium">Email:</span> {booking.participantEmail}</p>
             <p className="text-sm text-gray-700 dark:text-gray-200">
-              <span className="font-medium">Session:</span> {formatDate(booking.dateKey)} at {formatTime(booking.time)}
+              <span className="font-medium">Session:</span> {formatDay(current.day)} at {current.label}
             </p>
             <p className="text-sm text-gray-700 dark:text-gray-200">
               <span className="font-medium">Duration:</span> {project.durationMinutes} min
             </p>
+            <TimesShownIn zone={zone} at={new Date(selectedSlot?.startMs ?? current.startMs)} onChange={changeZone} />
 
             {booking.meetingPlatform === "zoom" && booking.zoomJoinUrl && (
               <div className="mt-2">
@@ -239,18 +259,17 @@ export default function ManageBooking({
                 ) : (
                   <>
                   <SlotPicker
-                  availability={availability}
-                  selectedDateKey={selectedDateKey}
-                  selectedTime={selectedTime}
-                  onSelectDate={setSelectedDateKey}
-                  onSelectTime={setSelectedTime}
-                  currentDateKey={booking.dateKey}
-                  currentTime={booking.time}
+                  days={days}
+                  selectedDay={selectedDay}
+                  selected={selectedSlot}
+                  onSelectDay={(day) => { setSelectedDay(day); setSelectedSlot(null); }}
+                  onSelect={setSelectedSlot}
+                  current={current}
                 />
 
                 <button
                   onClick={handleReschedule}
-                  disabled={!selectedTime || rescheduling}
+                  disabled={!selectedSlot || rescheduling}
                   className="mt-3 px-4 py-2 text-sm font-medium text-white bg-brand-500 rounded-lg hover:bg-brand-600 disabled:opacity-50 flex items-center gap-1"
                 >
                   {rescheduling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

@@ -35,7 +35,7 @@ export function sessionCard(category: string, audience: string): DocNode | null 
     line([field("project_name", "bold")], CARD_TITLE_STYLE),
     line([field("session_date"), " · ", field("session_time")], CARD_LINE_STYLE),
   ];
-  if (category !== "waitlist_offer") lines.push(line([field("time_zone")], CARD_LINE_STYLE));
+  lines.push(line([field("time_zone")], CARD_LINE_STYLE));
 
   const isZoomAlert = category.startsWith("zoom_");
   if (["booking_confirmation", "reminder", "reschedule_notice", "cancellation_notice"].includes(category)) {

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
 import { cancelBooking, rescheduleBookingTime } from "@/lib/data/bookings";
 import { hoursUntilSession } from "@/lib/slotHelpers";
+import { isValidTimeZone } from "@/lib/timezone";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { checkRateLimit, checkRateLimitForIpAndAccount, getClientIp } from "@/lib/rate-limit";
@@ -212,11 +213,28 @@ export async function participantCancelAction(bookingId: string, token?: string)
   }
 }
 
+/** Remembers the timezone a participant wants their session shown in. The session itself doesn't move. */
+export async function saveParticipantTimezoneAction(bookingId: string, timezone: string, token: string): Promise<{ ok: boolean }> {
+  const hdrs = await headers();
+  if (!checkRateLimit(`manage-timezone:${getClientIp(hdrs)}`, 30, 15 * 60 * 1000)) return { ok: false };
+  if (!token || !isValidTimeZone(timezone)) return { ok: false };
+  let access: Awaited<ReturnType<typeof authorizeManageMutation>>;
+  try {
+    access = await authorizeManageMutation(bookingId, token);
+  } catch {
+    return { ok: false };
+  }
+  if (access.actorType !== "participant") return { ok: false };
+  await db.booking.update({ where: { id: bookingId }, data: { participantTimezone: timezone } });
+  return { ok: true };
+}
+
 export async function participantRescheduleAction(
   bookingId: string,
   newDateKey: string,
   newTime: string,
-  token?: string
+  token?: string,
+  timezone?: string
 ): Promise<{ ok: true; newBookingId: string; token: string } | { ok: false; reason: string }> {
   const hdrs = await headers();
   const ip = getClientIp(hdrs);
@@ -243,6 +261,8 @@ export async function participantRescheduleAction(
   const result = await rescheduleBookingTime(bookingId, newDateKey, newTime, {
     keepSameAdminIfPossible: keepSameAdmin,
     actor: { actorType: access.actorType, actorLabel: access.actorLabel },
+    // An admin moving the session doesn't change how the participant sees it.
+    participantTimezone: access.actorType === "participant" ? timezone : undefined,
   });
   if (result.ok) {
     const newBooking = await db.booking.findUnique({

@@ -7,8 +7,7 @@ import { markBookingCompletedAction } from "@/lib/actions";
 
 type SessionRow = {
   id: string;
-  dateKey: string;
-  time: string;
+  when: string;
   status: string;
   displayStatus: string;
   projectName: string;
@@ -104,7 +103,7 @@ export default function MySessions({ sessions }: { sessions: SessionRow[] }) {
                 <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE[s.displayStatus] ?? ""}`}>
                   {STATUS_LABELS[s.displayStatus] ?? s.displayStatus}
                 </span>
-                <span className="text-xs text-gray-500 dark:text-gray-400">{s.dateKey} @ {s.time}</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">{s.when}</span>
                 {s.displayStatus === "awaiting_completion" && (
                   <button
                     onClick={() => handleComplete(s.id)}

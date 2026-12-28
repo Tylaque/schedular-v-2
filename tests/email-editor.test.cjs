@@ -102,7 +102,7 @@ test("only offers what an email receives, and never internal flags", () => {
   const keys = (c, a) => fieldsFor(c, a).map((f) => f.key);
   assert.ok(!keys("booking_confirmation", "participant").includes("zoom_account_email"));
   assert.ok(keys("booking_confirmation", "super_admin").includes("zoom_account_email"));
-  assert.ok(!keys("waitlist_offer", "participant").includes("time_zone"));
+  assert.ok(keys("waitlist_offer", "participant").includes("time_zone"));
   assert.ok(!keys("participant_invitation", "participant").includes("session_date"));
   for (const type of EMAIL_TYPES) assert.ok(!keys(type.category, type.audiences[0]).some((k) => /^(is|has|no)_/.test(k)));
   assert.equal(sessionCard("participant_invitation", "participant"), null);

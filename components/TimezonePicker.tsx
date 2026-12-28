@@ -10,11 +10,21 @@ export default function TimezonePicker({
   onChange,
   error,
   lockedReason,
+  label = "Timezone",
+  note = "All session times use this timezone.",
+  openOnMount = false,
+  onDismiss,
 }: {
   value: string;
   onChange: (zone: string) => void;
   error?: string;
   lockedReason?: string;
+  label?: string;
+  /** Shown after the current time there. */
+  note?: string;
+  openOnMount?: boolean;
+  /** Escape, or choosing the timezone already in use. */
+  onDismiss?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -22,6 +32,7 @@ export default function TimezonePicker({
   // Set after loading, so the server and browser never disagree about the time.
   const [now, setNow] = useState<Date | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setNow(new Date());
@@ -50,6 +61,13 @@ export default function TimezonePicker({
     wasOpen.current = open;
   }, [open, active, query]);
 
+  useEffect(() => {
+    if (!openOnMount) return;
+    inputRef.current?.focus();
+    show();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function show() {
     if (open || lockedReason) return;
     setQuery("");
@@ -58,8 +76,9 @@ export default function TimezonePicker({
   }
 
   function choose(zone: string) {
-    if (zone !== currentName(value)) onChange(zone);
     setOpen(false);
+    if (zone !== currentName(value)) onChange(zone);
+    else onDismiss?.();
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -74,6 +93,7 @@ export default function TimezonePicker({
     } else if (e.key === "Escape" && open) {
       e.preventDefault();
       setOpen(false);
+      onDismiss?.();
     }
   }
 
@@ -81,9 +101,10 @@ export default function TimezonePicker({
 
   return (
     <div>
-      <label htmlFor="timezone" className="text-xs font-medium text-gray-500 dark:text-gray-400">Timezone</label>
+      <label htmlFor="timezone" className="text-xs font-medium text-gray-500 dark:text-gray-400">{label}</label>
       <div className="relative mt-1">
         <input
+          ref={inputRef}
           id="timezone"
           role="combobox"
           aria-expanded={open}
@@ -160,7 +181,7 @@ export default function TimezonePicker({
         {lockedReason ? (
           <p className="text-gray-500 dark:text-gray-400">{lockedReason}</p>
         ) : known && now ? (
-          <p className="text-gray-500 dark:text-gray-400">It&apos;s {clockIn(value, now)} there now. All session times use this timezone.</p>
+          <p className="text-gray-500 dark:text-gray-400">It&apos;s {clockIn(value, now)} there now.{note && ` ${note}`}</p>
         ) : null}
       </div>
       {error && <p id="timezone-error" className="text-xs text-red-600 mt-1 dark:text-red-300">{error}</p>}
