@@ -4,7 +4,7 @@ import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { getSlotAdminMap } from "@/lib/data/bookings";
 import { getParticipantById } from "@/lib/data/participants";
 import { resolveBookingLink } from "@/lib/data/project-deletion";
-import { isTakingBookings } from "@/lib/project-booking";
+import { bookingPageProject, isTakingBookings } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
 
@@ -32,14 +32,12 @@ export default async function PersonalizedBookPage({
 
   const availability = await getConsolidatedAvailability(project.id, { participantEmail: participant.email });
 
-  const slotAdminMap =
-    project.assignmentMode === "PARTICIPANT_CHOICE"
-      ? await getSlotAdminMap(project.id, availability)
-      : undefined;
+  const pageProject = bookingPageProject(project);
+  const slotAdminMap = pageProject.choosesInterviewer ? await getSlotAdminMap(project.id, availability) : undefined;
 
   return (
     <BookingFlow
-      project={project}
+      project={pageProject}
       availability={availability}
       slotAdminMap={slotAdminMap}
       prefillName={participant.name}

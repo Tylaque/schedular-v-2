@@ -76,7 +76,7 @@ test("a valid waitlist offer token claims a slot once; stale and replayed claims
 
     const first = await claimWaitlistOfferAction(entry.id, token);
     console.log("RAW first waitlist claim:", JSON.stringify(first));
-    assert.equal(first.ok, true);
+    assert.deepEqual(first, { ok: true }, "the page isn't told who the interviewer is");
 
     const second = await claimWaitlistOfferAction(entry.id, token);
     console.log("RAW replayed waitlist claim:", JSON.stringify(second));
@@ -84,7 +84,8 @@ test("a valid waitlist offer token claims a slot once; stale and replayed claims
 
     const saved = await db.waitlistEntry.findUnique({ where: { id: entry.id }, select: { status: true, claimedBookingId: true } });
     assert.equal(saved.status, "claimed");
-    assert.equal(saved.claimedBookingId, first.booking.id);
+    const booking = await db.booking.findFirst({ where: { projectId: project.id }, select: { id: true } });
+    assert.equal(saved.claimedBookingId, booking.id);
   } finally {
     if (entry) await db.waitlistEntry.deleteMany({ where: { id: entry.id } });
     if (linkEntry) await db.waitlistEntry.deleteMany({ where: { id: linkEntry.id } });

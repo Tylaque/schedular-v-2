@@ -13,20 +13,19 @@ import {
   CalendarDays,
   Loader2,
 } from "lucide-react";
-import type { Project } from "@/lib/slotHelpers";
 import { formatDay, zoneLabel } from "@/lib/timezone";
 import { deviceTimezone } from "@/lib/timezone-options";
 import { slotsByDay, type Slot } from "@/lib/slots";
 import TimesShownIn from "@/components/TimesShownIn";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
-import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
+import { NOT_TAKING_BOOKINGS, type bookingPageProject } from "@/lib/project-booking";
 import { TimeSlotList } from "@/components/SlotPicker";
 
 type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" };
+  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" };
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -48,13 +47,15 @@ export default function BookingFlow({
   prefillName,
   prefillEmail,
   participantId,
+  isDemo = false,
 }: {
-  project: Project & { id: string };
+  project: ReturnType<typeof bookingPageProject>;
   availability: Record<string, string[]>;
   slotAdminMap?: Record<string, Record<string, { id: string; name: string; initials: string }[]>>;
   prefillName?: string;
   prefillEmail?: string;
   participantId?: string;
+  isDemo?: boolean;
 }) {
   const router = useRouter();
   const today = useMemo(() => new Date(), []);
@@ -182,6 +183,8 @@ export default function BookingFlow({
         ? "That interviewer is no longer available for this slot — please choose another."
         : bookingState.reason === "max_bookings_reached"
         ? "You've reached the maximum number of bookings for this project."
+        : bookingState.reason === "demo_limit_reached"
+        ? "The demo has reached today's limit. Please try again tomorrow."
         : bookingState.reason === "project_unavailable"
         ? "This project is no longer available, so it can't be booked."
         : bookingState.reason === "project_not_accepting"
@@ -211,12 +214,6 @@ export default function BookingFlow({
                 <Video className="w-4 h-4 text-gray-400 dark:text-gray-500" />
                 {project.meetingPlatformPreference === "zoom" ? "Zoom" : project.meetingPlatformPreference === "teams" ? "Microsoft Teams" : "Video call"}
               </div>
-              {project.defaultSessionType?.name && (
-                <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                  <Users className="w-4 h-4 text-gray-400 dark:text-gray-500" />
-                  {project.defaultSessionType.name}
-                </div>
-              )}
               <TimesShownIn zone={zone} at={shownAt} onChange={changeZone} />
             </div>
 
@@ -376,7 +373,7 @@ export default function BookingFlow({
                     />
                     {selectedSlot && (
                       <button
-                        onClick={() => setStep(project.assignmentMode === "PARTICIPANT_CHOICE" ? "admin" : "details")}
+                        onClick={() => setStep(project.choosesInterviewer ? "admin" : "details")}
                         className="mt-4 w-full bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold rounded-lg py-2.5"
                       >
                         Continue
@@ -430,7 +427,7 @@ export default function BookingFlow({
               {step === "details" && (
                 <div className="max-w-sm mx-auto">
                   <button
-                    onClick={() => setStep(project.assignmentMode === "PARTICIPANT_CHOICE" ? "admin" : "calendar")}
+                    onClick={() => setStep(project.choosesInterviewer ? "admin" : "calendar")}
                     className="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 mb-4"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
@@ -496,14 +493,26 @@ export default function BookingFlow({
                   <Clock className="w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500" />
                   {selectedSlot?.label} · {project.durationMinutes} min · {tz}
                 </div>
-                <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
-                  <Users className="w-4 h-4 text-gray-400 dark:text-gray-500" />
-                  with {confirmedAdminName}
-                </div>
+                {confirmedAdminName && (
+                  <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
+                    <Users className="w-4 h-4 text-gray-400 dark:text-gray-500" />
+                    with {confirmedAdminName}
+                  </div>
+                )}
                 {confirmedJoinUrl ? (
-                  <div className="flex items-center gap-2 text-sm text-brand-600 font-medium mt-3 pt-3 border-t border-brand-100 dark:text-brand-300 dark:border-brand-700">
+                  <a
+                    href={confirmedJoinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2 text-sm text-brand-600 font-medium underline mt-3 pt-3 border-t border-brand-100 dark:text-brand-300 dark:border-brand-700"
+                  >
                     <Video className="w-4 h-4" />
                     Join {confirmedMeetingPlatform === "zoom" ? "Zoom" : "Microsoft Teams"} meeting
+                  </a>
+                ) : isDemo ? (
+                  <div className="flex items-start gap-2 text-sm text-gray-700 mt-3 pt-3 border-t border-brand-100 dark:text-gray-200 dark:border-brand-700">
+                    <Video className="mt-0.5 w-4 h-4 shrink-0" />
+                    This is a demo, so there’s no real meeting.
                   </div>
                 ) : (
                   <div className="flex items-start gap-2 text-sm text-amber-600 dark:text-amber-400 font-medium mt-3 pt-3 border-t border-amber-100 dark:border-amber-700">

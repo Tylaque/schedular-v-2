@@ -190,3 +190,39 @@ export function resolveSessionTypeName(booking: {
   if (booking.project?.defaultSessionType?.name) return booking.project.defaultSessionType.name;
   return null;
 }
+
+/**
+ * Whether participants must not see who the interviewer is, as "Feedback" types promise.
+ *
+ * Bookings made before the type was saved in full have only its name, and ones
+ * that were moved lost even that, so those are looked up by name, then on the
+ * booking they were moved from, then on the project.
+ */
+export async function hidesInterviewer(bookingId: string): Promise<boolean> {
+  let id: string | null = bookingId;
+  let projectHides = false;
+  while (id) {
+    const booking: {
+      sessionTypeName: string | null;
+      rescheduledFromId: string | null;
+      sessionType: { classification: SessionTypeClassification } | null;
+      project: { defaultSessionType: { classification: SessionTypeClassification } | null };
+    } | null = await db.booking.findUnique({
+      where: { id },
+      select: {
+        sessionTypeName: true,
+        rescheduledFromId: true,
+        sessionType: { select: { classification: true } },
+        project: { select: { defaultSessionType: { select: { classification: true } } } },
+      },
+    });
+    if (!booking) break;
+    const type = booking.sessionType ?? (booking.sessionTypeName
+      ? await db.sessionType.findUnique({ where: { name: booking.sessionTypeName }, select: { classification: true } })
+      : null);
+    if (type) return type.classification === "FEEDBACK";
+    projectHides = booking.project.defaultSessionType?.classification === "FEEDBACK";
+    id = booking.rescheduledFromId;
+  }
+  return projectHides;
+}

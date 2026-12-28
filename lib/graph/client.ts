@@ -15,8 +15,6 @@ export function buildAdminConsentUrl(): string {
 }
 
 export interface BookingMeetingInfo {
-  id: string;
-  projectId: string;
   participantName: string;
   participantEmail: string;
   adminId: string;
@@ -25,7 +23,39 @@ export interface BookingMeetingInfo {
   /** The project's IANA timezone; dateKey and time are local to it. */
   timezone: string;
   durationMinutes: number;
-  calendarEventId?: string;
+  /** Keeps the guest list private, so the participant can't see the interviewer in it. */
+  hideInterviewer: boolean;
+}
+
+export type GraphFailure = {
+  error: "personal" | "insufficient_permissions" | "not_found" | "unknown";
+  detail?: string;
+};
+
+/** One Microsoft call as this person. Never throws. */
+async function graph(ownerId: string, method: string, path: string, body?: unknown): Promise<{ data: any } | GraphFailure> {
+  const owner = await db.admin.findUnique({ where: { id: ownerId }, select: { accountType: true } });
+  if (owner?.accountType === "personal") {
+    return { error: "personal", detail: "Personal Microsoft accounts cannot host Teams meetings" };
+  }
+  try {
+    const accessToken = await getValidGraphAccessToken(ownerId);
+    if (!accessToken) return { error: "insufficient_permissions", detail: "No valid Microsoft Graph token available" };
+    const res = await fetch(`${GRAPH_BASE}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${accessToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const data = await res.json().catch(() => ({})); // removing something returns no body
+    if (res.ok) return { data };
+    const detail = data?.error?.message ?? `HTTP ${res.status}`;
+    if (res.status === 404 || res.status === 410) return { error: "not_found", detail };
+    if (res.status === 403) return { error: "insufficient_permissions", detail };
+    if (res.status === 400 && data?.error?.code === "AuthenticationError") return { error: "personal", detail };
+    return { error: "unknown", detail };
+  } catch (err: any) {
+    return { error: "unknown", detail: err?.message ?? String(err) };
+  }
 }
 
 /** Start and end in UTC for Microsoft, or null if the timezone or time is invalid. */
@@ -36,177 +66,89 @@ function meetingTimes(booking: BookingMeetingInfo): { start: string; end: string
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
-function invalidTimeDetail(booking: BookingMeetingInfo): string {
-  return `Could not work out the session time: check the project's timezone ("${booking.timezone}")`;
+function invalidTime(booking: BookingMeetingInfo): GraphFailure {
+  return {
+    error: "unknown",
+    detail: `Could not work out the session time: check the project's timezone ("${booking.timezone}")`,
+  };
 }
 
-export async function createMeetingEvent(
+/** The parts of the invite that can change: when it is, and who is invited. */
+async function inviteDetails(booking: BookingMeetingInfo, times: { start: string; end: string }) {
+  const interviewer = await db.admin.findUnique({ where: { id: booking.adminId }, select: { email: true, name: true } });
+  return {
+    start: { dateTime: times.start, timeZone: "UTC" },
+    end: { dateTime: times.end, timeZone: "UTC" },
+    attendees: [
+      { emailAddress: { address: booking.participantEmail, name: booking.participantName }, type: "required" },
+      ...(interviewer?.email
+        ? [{ emailAddress: { address: interviewer.email, name: interviewer.name }, type: "required" }]
+        : []),
+    ],
+    hideAttendees: booking.hideInterviewer,
+  };
+}
+
+/** The Teams link inside the invite, asking again if the first reply left it out. */
+async function inviteLink(ownerId: string, eventId: string, event: any): Promise<string | undefined> {
+  if (event?.onlineMeeting?.joinUrl) return event.onlineMeeting.joinUrl;
+  const again = await graph(ownerId, "GET", `/me/events/${encodeURIComponent(eventId)}?$select=onlineMeeting`);
+  return "data" in again ? again.data?.onlineMeeting?.joinUrl : undefined;
+}
+
+/** Sends a calendar invite with its own Teams meeting. */
+export async function createInvite(
   ownerId: string,
   booking: BookingMeetingInfo,
-): Promise<{
-  teamsMeetingId: string;
-  calendarEventId?: string;
-  joinUrl?: string;
-} | { error: "personal" | "insufficient_permissions" | "unknown"; detail?: string }> {
-  const ownerAdmin = await db.admin.findUnique({ where: { id: ownerId }, select: { accountType: true } });
-  if (ownerAdmin?.accountType === "personal") {
-    return { error: "personal", detail: "Personal Microsoft accounts cannot host Teams meetings" };
-  }
-
-  const assignedAdmin = await db.admin.findUnique({ where: { id: booking.adminId }, select: { email: true, name: true } });
-
-  const accessToken = await getValidGraphAccessToken(ownerId);
-  if (!accessToken) {
-    return { error: "insufficient_permissions", detail: "No valid Microsoft Graph token available" };
-  }
-
+): Promise<{ calendarEventId: string; joinUrl?: string } | GraphFailure> {
   const times = meetingTimes(booking);
-  if (!times) return { error: "unknown", detail: invalidTimeDetail(booking) };
-  const { start, end } = times;
-
-  try {
-    const meetingRes = await fetch(`${GRAPH_BASE}/me/onlineMeetings`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        startDateTime: start,
-        endDateTime: end,
-        subject: `Booking: ${booking.participantName}`,
-      }),
-    });
-
-    if (!meetingRes.ok) {
-      const errBody = await meetingRes.json().catch(() => ({}));
-      const code = errBody?.error?.code ?? "";
-      const message = errBody?.error?.message ?? `HTTP ${meetingRes.status}`;
-
-      if (meetingRes.status === 403) {
-        return { error: "insufficient_permissions", detail: message };
-      }
-
-      if (meetingRes.status === 400 && code === "AuthenticationError") {
-        return { error: "personal", detail: message };
-      }
-
-      return { error: "unknown", detail: message };
-    }
-
-    const meeting = await meetingRes.json();
-
-    const eventRes = await fetch(`${GRAPH_BASE}/me/events`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        subject: `Booking: ${booking.participantName}`,
-        start: { dateTime: start, timeZone: "UTC" },
-        end: { dateTime: end, timeZone: "UTC" },
-        isOnlineMeeting: true,
-        onlineMeetingProvider: "teamsForBusiness",
-        attendees: [
-          {
-            emailAddress: { address: booking.participantEmail, name: booking.participantName },
-            type: "required",
-          },
-          ...(assignedAdmin?.email
-            ? [{
-                emailAddress: { address: assignedAdmin.email, name: assignedAdmin.name },
-                type: "required",
-              }]
-            : []),
-        ],
-      }),
-    });
-
-    let calendarEventId: string | undefined;
-    // The calendar invite has its own Teams meeting. Save that link, so the
-    // booking page and emails lead to the same meeting as the invite.
-    let joinUrl: string | undefined = meeting.joinWebUrl ?? meeting.joinUrl;
-    if (eventRes.ok) {
-      const event = await eventRes.json();
-      calendarEventId = event.id;
-      joinUrl = event.onlineMeeting?.joinUrl ?? joinUrl;
-    }
-
-    return {
-      teamsMeetingId: meeting.id,
-      calendarEventId,
-      joinUrl,
-    };
-  } catch (err: any) {
-    return { error: "unknown", detail: err?.message ?? String(err) };
-  }
+  if (!times) return invalidTime(booking);
+  const result = await graph(ownerId, "POST", "/me/events", {
+    subject: `Booking: ${booking.participantName}`,
+    ...(await inviteDetails(booking, times)),
+    isOnlineMeeting: true,
+    onlineMeetingProvider: "teamsForBusiness",
+  });
+  if ("error" in result) return result;
+  if (!result.data.id) return { error: "unknown", detail: "Microsoft did not return a calendar invite" };
+  return { calendarEventId: result.data.id, joinUrl: await inviteLink(ownerId, result.data.id, result.data) };
 }
 
-export async function deleteMeetingEvent(
+/** Changes the same invite to the booking's current time and people. Its Teams link stays the same. */
+export async function updateInvite(
   ownerId: string,
-  teamsMeetingId: string,
-): Promise<{ success: true } | { error: string }> {
-  const accessToken = await getValidGraphAccessToken(ownerId);
-  if (!accessToken) return { error: "No valid token" };
-
-  try {
-    const res = await fetch(`${GRAPH_BASE}/me/onlineMeetings/${teamsMeetingId}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-
-    if (!res.ok && res.status !== 404) {
-      return { error: `HTTP ${res.status}` };
-    }
-
-    return { success: true };
-  } catch (err: any) {
-    return { error: err?.message ?? String(err) };
-  }
+  eventId: string,
+  booking: BookingMeetingInfo,
+): Promise<{ joinUrl?: string } | GraphFailure> {
+  const times = meetingTimes(booking);
+  if (!times) return invalidTime(booking);
+  const result = await graph(ownerId, "PATCH", `/me/events/${encodeURIComponent(eventId)}`, await inviteDetails(booking, times));
+  if ("error" in result) return result;
+  return { joinUrl: await inviteLink(ownerId, eventId, result.data) };
 }
 
-export async function updateMeetingEventTime(
+/** Removes the invite. Microsoft tells everyone invited that it is cancelled. */
+export async function deleteInvite(ownerId: string, eventId: string): Promise<{ data: unknown } | GraphFailure> {
+  return graph(ownerId, "DELETE", `/me/events/${encodeURIComponent(eventId)}`);
+}
+
+/** A Teams meeting with no calendar invite. Only used when an invite can't be made. */
+export async function createSeparateMeeting(
   ownerId: string,
   booking: BookingMeetingInfo,
-): Promise<{ success: true } | { error: "personal" | "insufficient_permissions" | "unknown"; detail?: string }> {
-  const admin = await db.admin.findUnique({ where: { id: ownerId }, select: { accountType: true } });
-  if (admin?.accountType === "personal") {
-    return { error: "personal" };
-  }
-
-  const accessToken = await getValidGraphAccessToken(ownerId);
-  if (!accessToken) return { error: "insufficient_permissions" };
-
+): Promise<{ teamsMeetingId: string; joinUrl?: string } | GraphFailure> {
   const times = meetingTimes(booking);
-  if (!times) return { error: "unknown", detail: invalidTimeDetail(booking) };
-  const { start, end } = times;
+  if (!times) return invalidTime(booking);
+  const result = await graph(ownerId, "POST", "/me/onlineMeetings", {
+    startDateTime: times.start,
+    endDateTime: times.end,
+    subject: `Booking: ${booking.participantName}`,
+  });
+  if ("error" in result) return result;
+  if (!result.data.id) return { error: "unknown", detail: "Microsoft did not return a Teams meeting" };
+  return { teamsMeetingId: result.data.id, joinUrl: result.data.joinWebUrl ?? result.data.joinUrl };
+}
 
-  try {
-    const eventId = booking.calendarEventId;
-    if (!eventId) {
-      return { error: "unknown", detail: "No calendarEventId — cannot update event" };
-    }
-
-    const res = await fetch(`${GRAPH_BASE}/me/events/${eventId}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        start: { dateTime: start, timeZone: "UTC" },
-        end: { dateTime: end, timeZone: "UTC" },
-      }),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      return { error: "unknown", detail: errBody?.error?.message ?? `HTTP ${res.status}` };
-    }
-
-    return { success: true };
-  } catch (err: any) {
-    return { error: "unknown", detail: err?.message ?? String(err) };
-  }
+export async function deleteSeparateMeeting(ownerId: string, teamsMeetingId: string): Promise<{ data: unknown } | GraphFailure> {
+  return graph(ownerId, "DELETE", `/me/onlineMeetings/${encodeURIComponent(teamsMeetingId)}`);
 }

@@ -3,7 +3,8 @@ import { recordAudit } from "@/lib/data/audit";
 import { offerNextWaitlistEntry, rescindOffersForSlot } from "@/lib/data/waitlist";
 import { getActiveTemplate, getActiveTemplateByAudience, renderTemplate } from "@/lib/data/templates";
 import { logNotification } from "@/lib/data/notifications";
-import { provisionMeeting, removeMeeting, updateMeetingTime } from "@/lib/data/meetings";
+import { provisionMeeting, removeMeeting, updateMeeting } from "@/lib/data/meetings";
+import { hidesInterviewer } from "@/lib/data/session-types";
 import { isAdminAvailableForSlot } from "@/lib/data/availability-ranges";
 import { bookingRefusal, lockLiveProject } from "@/lib/data/project-deletion";
 import { canParticipantReschedule } from "@/lib/project-booking";
@@ -11,9 +12,11 @@ import { isAdminCertifiedForProject } from "@/lib/data/certifications";
 import { busyWindow, datesAround, overlapsAny, windowFrom } from "@/lib/time-windows";
 import { hoursUntilSession } from "@/lib/slotHelpers";
 import { isValidTimeZone, localTimeExists, ownZone, sessionStartMs } from "@/lib/timezone";
-import { sessionFields } from "@/lib/session-email";
+import { HIDDEN_INTERVIEWER, sessionFields } from "@/lib/session-email";
 import { signManageAdminToken } from "@/lib/manage-token";
-import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
+import { demoLimitReached, isDemoProjectId } from "@/lib/demo";
+import { addParagraph, joinParagraph, renderDemoVisitorEmail } from "@/lib/email-extras";
+import { escapeHtml } from "@/lib/template-utils";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
@@ -134,8 +137,8 @@ async function sendNotification(
 
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
 
-    // Resolve session-type classification for conditional template blocks.
-    let isFeedback = false;
+    const hideInterviewer = await hidesInterviewer(booking.id);
+
     let meetingPlatformLabel = "";
     let zoomAccountLabel = "";
     let zoomAccountEmail = "";
@@ -145,7 +148,6 @@ async function sendNotification(
       const bookingRecord = await db.booking.findUnique({
         where: { id: booking.id },
         select: {
-          sessionType: { select: { classification: true } },
           meetingPlatform: true,
           zoomAccountId: true,
           participantTimezone: true,
@@ -153,7 +155,6 @@ async function sendNotification(
         },
       });
       participantTimezone = bookingRecord?.participantTimezone ?? null;
-      isFeedback = bookingRecord?.sessionType?.classification === "FEEDBACK";
       const platform = bookingRecord?.meetingPlatform
         ?? (project?.meetingPlatformPreference !== "auto" ? project?.meetingPlatformPreference : null);
       if (platform === "zoom" || platform === "teams") {
@@ -181,7 +182,7 @@ async function sendNotification(
       meeting_link: `${baseUrl}/manage/${booking.id}`,
       booking_link: `${baseUrl}/book/${project.slug}`,
       company_logo: "",
-      is_feedback: isFeedback ? "true" : "",
+      is_feedback: "",
       meeting_platform_label: meetingPlatformLabel,
       has_meeting_link: "",
       no_meeting_link: "true",
@@ -193,14 +194,18 @@ async function sendNotification(
     };
 
     // Set has_meeting_link if the meeting_link override is an actual URL
-    if (extraCtx?.meeting_link && (extraCtx.meeting_link.startsWith("http://") || extraCtx.meeting_link.startsWith("https://"))) {
+    const joinUrl = /^https?:\/\//.test(extraCtx?.meeting_link ?? "") ? extraCtx!.meeting_link : null;
+    if (joinUrl) {
       baseCtx.has_meeting_link = "true";
       baseCtx.no_meeting_link = "";
+    } else if (isDemo) {
+      // Leaves out both the link and the promise that one is coming.
+      baseCtx.has_meeting_link = "true";
     }
 
     type Recipient = { email: string; role: EmailAudience; timezone: string | null; adminLink?: boolean };
     const recipients: Recipient[] = [
-      { email: isDemo ? demoRecipientEmail("participant", booking.participantEmail) : booking.participantEmail, role: "participant", timezone: participantTimezone },
+      { email: booking.participantEmail, role: "participant", timezone: participantTimezone },
     ];
 
     if (admin?.email) {
@@ -242,6 +247,11 @@ async function sendNotification(
     for (const recipient of dedupedRecipients) {
       // Everyone sees the session in their own timezone.
       const ctx = { ...baseCtx, ...sessionFields(booking, project.timezone, ownZone(recipient.timezone, project.timezone), previous) };
+      const isParticipant = recipient.role === "participant";
+      if (isParticipant && hideInterviewer) {
+        ctx.is_feedback = "true";
+        ctx.admin_name = HIDDEN_INTERVIEWER;
+      }
       if (recipient.adminLink) {
         if (recipient.role === "admin" || recipient.role === "super_admin") {
           const adminToken = signManageAdminToken(booking.id, recipient.email);
@@ -259,7 +269,10 @@ async function sendNotification(
         const recipientTemplate = category === "booking_confirmation"
           ? await getActiveTemplateByAudience(category, recipient.role, booking.projectId)
           : template;
-        rendered = renderTemplate(recipientTemplate, ctx);
+        rendered = isDemo && isParticipant ? renderDemoVisitorEmail(recipientTemplate, ctx) : renderTemplate(recipientTemplate, ctx);
+        if (category === "reschedule_notice" && joinUrl && !rendered.bodyHtml.includes(escapeHtml(joinUrl))) {
+          rendered.bodyHtml = addParagraph(rendered.bodyHtml, joinParagraph(joinUrl, meetingPlatformLabel), "above sign-off");
+        }
         const result = await resend.emails.send({
           from: getEmailFrom(),
           replyTo: getEmailReplyTo(),
@@ -488,7 +501,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" };
 type BookingResult = BookingOk | BookingErr;
 
 function validZoneOrNull(zone: unknown): string | null {
@@ -509,6 +522,25 @@ export async function createBooking(input: {
       typeof input.participantEmail !== "string" || input.participantEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(input.participantEmail)) {
     return { ok: false, reason: "slot_full" };
   }
+  const recordCreated = (created: BookingOk, client?: Prisma.TransactionClient) =>
+    recordAudit({
+      action: "booking_created",
+      actorType: "participant",
+      actorId: created.booking.adminId,
+      actorLabel: input.participantName,
+      entityType: "Booking",
+      entityId: created.booking.id,
+      projectId: input.projectId,
+      afterState: {
+        dateKey: input.dateKey, time: input.time,
+        participantName: input.participantName,
+        participantEmail: input.participantEmail,
+        adminId: created.booking.adminId,
+        sessionTypeId: created.sessionTypeId,
+        sessionTypeName: created.sessionTypeName,
+      },
+    }, client);
+
   try {
     const result: BookingResult = await db.$transaction(
       async (tx): Promise<BookingResult> => {
@@ -536,12 +568,29 @@ export async function createBooking(input: {
           select: {
             sessionCapacity: true, minNoticeHours: true, timezone: true, assignmentMode: true,
             maxBookingsPerParticipant: true,
-            defaultSessionType: { select: { id: true, name: true } },
+            defaultSessionType: { select: { id: true, name: true, classification: true } },
           },
         });
         if (!project) {
           return { ok: false as const, reason: "slot_full" as const };
         }
+
+        const isDemo = isDemoProjectId(input.projectId);
+        if (isDemo) {
+          // One at a time, so bookings made together can't pass the limit.
+          if (!(await acquireAdvisoryLock(tx, "demo-limit"))) return { ok: false as const, reason: "slot_full" as const };
+          if (await demoLimitReached(tx, input.participantEmail)) return { ok: false as const, reason: "demo_limit_reached" as const };
+        }
+
+        // Saved with the booking, so it stays true if the type is renamed or the
+        // project's default changes. An unknown or inactive type means the default.
+        const chosenType = input.sessionTypeId
+          ? await tx.sessionType.findFirst({
+              where: { id: input.sessionTypeId, isActive: true },
+              select: { id: true, name: true, classification: true },
+            })
+          : null;
+        const sessionType = chosenType ?? project.defaultSessionType;
 
         // Server-side min-notice gate: the availability display now hides
         // slots within the notice window, but the booking API enforces the
@@ -585,7 +634,8 @@ export async function createBooking(input: {
         // the admin may have just been booked at this slot by another project.
         let admin: AdminInfo | null = null;
 
-        if (project.assignmentMode === "PARTICIPANT_CHOICE" && input.adminId) {
+        // Someone who mustn't know who the interviewer is can't choose them either.
+        if (project.assignmentMode === "PARTICIPANT_CHOICE" && input.adminId && sessionType?.classification !== "FEEDBACK") {
           // PARTICIPANT_CHOICE: lock the participant's chosen admin, then
           // re-validate all five eligibility gates inside the lock.
           const adminLocked = await acquireAdvisoryLock(tx, `badm:${input.adminId}`);
@@ -637,26 +687,6 @@ export async function createBooking(input: {
           },
         });
 
-        // Session type resolution: snapshot the name at booking time for
-        // audit accuracy. If an explicit sessionTypeId is provided, validate
-        // it exists and is active, then snapshot. Otherwise inherit the
-        // project's default type at write time.
-        let resolvedSessionTypeId: string | null = null;
-        let resolvedSessionTypeName: string | null = null;
-        if (input.sessionTypeId) {
-          const st = await tx.sessionType.findUnique({
-            where: { id: input.sessionTypeId },
-            select: { id: true, name: true, isActive: true },
-          });
-          if (st && st.isActive) {
-            resolvedSessionTypeId = st.id;
-            resolvedSessionTypeName = st.name;
-          }
-        }
-        if (!resolvedSessionTypeName && project.defaultSessionType) {
-          resolvedSessionTypeName = project.defaultSessionType.name;
-        }
-
         const booking = await tx.booking.create({
           data: {
             projectId: input.projectId,
@@ -666,8 +696,8 @@ export async function createBooking(input: {
             dateKey: input.dateKey,
             time: input.time,
             status: "confirmed",
-            sessionTypeId: resolvedSessionTypeId,
-            sessionTypeName: resolvedSessionTypeName,
+            sessionTypeId: sessionType?.id ?? null,
+            sessionTypeName: sessionType?.name ?? null,
             participantTimezone: validZoneOrNull(input.participantTimezone),
           },
           select: { id: true, adminId: true, dateKey: true, time: true },
@@ -679,7 +709,12 @@ export async function createBooking(input: {
           await rescindOffersForSlot(input.projectId, input.dateKey, input.time, tx);
         }
 
-        return { ok: true as const, booking, admin, sessionTypeId: resolvedSessionTypeId, sessionTypeName: resolvedSessionTypeName };
+        const created = {
+          ok: true as const, booking, admin, sessionTypeId: sessionType?.id ?? null, sessionTypeName: sessionType?.name ?? null,
+        };
+        // The demo's limit counts these, so the next booking has to see it.
+        if (isDemo) await recordCreated(created, tx);
+        return created;
       },
       {
         isolationLevel: "ReadCommitted",
@@ -689,79 +724,40 @@ export async function createBooking(input: {
     );
 
     if (result.ok) {
-      recordAudit({
-        action: "booking_created",
-        actorType: "participant",
-        actorId: result.booking.adminId,
-        actorLabel: input.participantName,
-        entityType: "Booking",
-        entityId: result.booking.id,
-        projectId: input.projectId,
-        afterState: {
-          dateKey: input.dateKey, time: input.time,
+      const { id, adminId } = result.booking;
+      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
+      const sendConfirmation = (extra: Record<string, string> = {}) =>
+        sendNotification("booking_confirmation", {
+          id,
+          projectId: input.projectId,
           participantName: input.participantName,
           participantEmail: input.participantEmail,
-          adminId: result.booking.adminId,
-          sessionTypeId: result.sessionTypeId,
-          sessionTypeName: result.sessionTypeName,
-        },
-      }).catch(() => {});
+          dateKey: input.dateKey,
+          time: input.time,
+          adminId,
+        }, { ...extra, manage_booking_link: `${baseUrl}/manage/${id}` });
 
-      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
+      // The demo has no real meeting, so there is nothing to follow up with.
+      if (isDemoProjectId(input.projectId)) {
+        await sendConfirmation();
+        return result;
+      }
+
+      recordCreated(result).catch(() => {});
+
       // 1. Immediate send with placeholder link.
-      await sendNotification("booking_confirmation", {
-        id: result.booking.id,
-        projectId: input.projectId,
-        participantName: input.participantName,
-        participantEmail: input.participantEmail,
-        dateKey: input.dateKey,
-        time: input.time,
-        adminId: result.booking.adminId,
-      }, {
-        meeting_link: "No meeting link available yet — details will follow",
-        manage_booking_link: `${baseUrl}/manage/${result.booking.id}`,
-      }).catch((err) => console.error(`[notify] Immediate booking_confirmation send failed for booking ${result.booking.id}:`, err));
+      await sendConfirmation({ meeting_link: "No meeting link available yet — details will follow" });
 
       // 2. Provision, then send a follow-up either way.
       try {
-        await provisionMeeting(input.projectId, result.booking.id);
-        // Re-fetch booking to get the real join URL set by provisionMeeting.
-        const updatedBooking = await db.booking.findUnique({
-          where: { id: result.booking.id },
-          select: {
-            zoomJoinUrl: true,
-            teamsJoinUrl: true,
-            meetingPlatform: true,
-          },
-        });
-        const joinUrl = updatedBooking?.meetingPlatform === "zoom"
-          ? updatedBooking.zoomJoinUrl
-          : updatedBooking?.teamsJoinUrl;
-        await sendNotification("booking_confirmation", {
-          id: result.booking.id,
-          projectId: input.projectId,
-          participantName: input.participantName,
-          participantEmail: input.participantEmail,
-          dateKey: input.dateKey,
-          time: input.time,
-          adminId: result.booking.adminId,
-        }, {
-          meeting_link: joinUrl ?? "Meeting link not available",
-          manage_booking_link: `${baseUrl}/manage/${result.booking.id}`,
-        }).catch((err) => console.error(`[notify] Follow-up booking_confirmation send failed for booking ${result.booking.id}:`, err));
+        await provisionMeeting(input.projectId, id);
       } catch (err) {
-        await sendNotification("booking_confirmation", {
-          id: result.booking.id,
-          projectId: input.projectId,
-          participantName: input.participantName,
-          participantEmail: input.participantEmail,
-          dateKey: input.dateKey,
-          time: input.time,
-          adminId: result.booking.adminId,
-        }, {
-          manage_booking_link: `${baseUrl}/manage/${result.booking.id}`,
-        }).catch((err) => console.error(`[notify] Provision-failure booking_confirmation send failed for booking ${result.booking.id}:`, err));
         console.error("Failed to provision meeting:", err);
+      }
+      const updated = await getJoinLink(id);
+      // Cancelled or moved in the meantime: they have had an email about that.
+      if (updated.status === "confirmed") {
+        await sendConfirmation({ meeting_link: updated.joinUrl ?? "Meeting link not available" });
       }
     }
 
@@ -780,18 +776,32 @@ export async function createBooking(input: {
   }
 }
 
+async function getJoinLink(bookingId: string): Promise<{ status?: string; joinUrl: string | null }> {
+  const booking = await db.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true, meetingPlatform: true, zoomJoinUrl: true, teamsJoinUrl: true },
+  });
+  return {
+    status: booking?.status,
+    joinUrl: (booking?.meetingPlatform === "zoom" ? booking.zoomJoinUrl : booking?.teamsJoinUrl) ?? null,
+  };
+}
+
+/** Cancels a confirmed booking. Returns null if it was already cancelled, moved or completed. */
 export async function cancelBooking(bookingId: string, actor?: { actorType: string; actorLabel: string }) {
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, projectId: true, dateKey: true, time: true, participantName: true, participantEmail: true, adminId: true, status: true, teamsMeetingId: true, zoomMeetingId: true },
-  });
-  if (!booking || booking.status === "cancelled") return null;
-
-  const updated = await db.booking.update({
-    where: { id: bookingId },
-    data: { status: "cancelled" },
     select: { id: true, projectId: true, dateKey: true, time: true, participantName: true, participantEmail: true, adminId: true },
   });
+  if (!booking) return null;
+
+  // The old copy of a moved booking still knows the meeting, which now belongs
+  // to the new copy, so only a confirmed booking can be cancelled.
+  const { count } = await db.booking.updateMany({
+    where: { id: bookingId, status: "confirmed" },
+    data: { status: "cancelled" },
+  });
+  if (count === 0) return null;
 
   recordAudit({
     action: "booking_cancelled",
@@ -809,11 +819,9 @@ export async function cancelBooking(bookingId: string, actor?: { actorType: stri
     console.error("Failed to offer waitlist entry after cancellation:", err);
   });
 
-  if (booking.teamsMeetingId || booking.zoomMeetingId) {
-    removeMeeting(booking.projectId, booking.id).catch((err) => {
-      console.error("Failed to remove meeting after cancellation:", err);
-    });
-  }
+  removeMeeting(booking.projectId, booking.id).catch((err) => {
+    console.error("Failed to remove meeting after cancellation:", err);
+  });
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
   sendNotification("cancellation_notice", {
@@ -828,7 +836,7 @@ export async function cancelBooking(bookingId: string, actor?: { actorType: stri
     manage_booking_link: `${baseUrl}/manage/${booking.id}`,
   }).catch(() => {});
 
-  return updated;
+  return booking;
 }
 
 type RescheduleOk = {
@@ -847,7 +855,7 @@ export async function rescheduleBookingTime(
 ): Promise<RescheduleResult> {
   const original = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true, teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true, calendarEventId: true, zoomMeetingId: true, meetingPlatform: true, zoomAccountId: true, participantTimezone: true },
+    select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true, status: true },
   });
   if (!original) return { ok: false, reason: "not_found" };
   if (original.status !== "confirmed") return { ok: false, reason: "already_resolved" };
@@ -894,9 +902,15 @@ export async function rescheduleBookingTime(
         targetAdminId = picked.id;
       }
 
-      await tx.booking.update({
-        where: { id: original.id },
+      // Read here, not earlier, in case its meeting was only just created.
+      const moved = await tx.booking.update({
+        where: { id: original.id, status: "confirmed" },
         data: { status: "rescheduled" },
+        select: {
+          sessionTypeId: true, sessionTypeName: true, participantTimezone: true, calendarEventId: true,
+          teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true,
+          meetingPlatform: true, zoomAccountId: true, zoomMeetingId: true,
+        },
       });
 
       const newBooking = await tx.booking.create({
@@ -909,26 +923,9 @@ export async function rescheduleBookingTime(
           time: newTime,
           status: "confirmed",
           rescheduledFromId: original.id,
-          participantTimezone: validZoneOrNull(options?.participantTimezone) ?? original.participantTimezone,
-          ...(original.calendarEventId
-            ? { calendarEventId: original.calendarEventId }
-            : {}),
-          // Same Teams meeting, new time: keep its link, and its id so a later
-          // reschedule or cancellation still reaches it.
-          ...(original.teamsMeetingId
-            ? {
-                teamsMeetingId: original.teamsMeetingId,
-                teamsJoinUrl: original.teamsJoinUrl,
-                teamsProvisionStatus: original.teamsProvisionStatus,
-              }
-            : {}),
-          ...(original.meetingPlatform
-            ? {
-                meetingPlatform: original.meetingPlatform,
-                ...(original.zoomAccountId ? { zoomAccountId: original.zoomAccountId } : {}),
-                ...(original.zoomMeetingId ? { zoomMeetingId: original.zoomMeetingId } : {}),
-              }
-            : {}),
+          // Same session and same meeting at a new time.
+          ...moved,
+          participantTimezone: validZoneOrNull(options?.participantTimezone) ?? moved.participantTimezone,
         },
         select: { id: true, adminId: true, dateKey: true, time: true },
       });
@@ -954,33 +951,37 @@ export async function rescheduleBookingTime(
         afterState: { dateKey: newDateKey, time: newTime, adminId: result.newBooking.adminId },
       }).catch(() => {});
 
-      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
-      sendNotification("reschedule_notice", {
-        id: result.newBooking.id,
-        projectId: original.projectId,
-        participantName: original.participantName,
-        participantEmail: original.participantEmail,
-        dateKey: newDateKey,
-        time: newTime,
-        adminId: result.newBooking.adminId,
-      }, {
-        booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
-        manage_booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
-      }, { dateKey: original.dateKey, time: original.time }).catch(() => {});
-
       offerNextWaitlistEntry(original.projectId, original.dateKey, original.time).catch((err) => {
         console.error("Failed to offer waitlist after reschedule:", err);
       });
 
-      if (original.teamsMeetingId || original.zoomMeetingId) {
-        updateMeetingTime(original.projectId, result.newBooking.id, newDateKey, newTime).catch((err) => {
-          console.error("Failed to update meeting time after reschedule:", err);
-        });
+      // First, so the page and the email show the link that works now.
+      await updateMeeting(original.projectId, result.newBooking.id).catch((err) => {
+        console.error("Failed to update meeting after reschedule:", err);
+      });
+
+      const { status, joinUrl } = await getJoinLink(result.newBooking.id);
+      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
+      if (status === "confirmed") {
+        sendNotification("reschedule_notice", {
+          id: result.newBooking.id,
+          projectId: original.projectId,
+          participantName: original.participantName,
+          participantEmail: original.participantEmail,
+          dateKey: newDateKey,
+          time: newTime,
+          adminId: result.newBooking.adminId,
+        }, {
+          booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
+          manage_booking_link: `${baseUrl}/manage/${result.newBooking.id}`,
+          ...(joinUrl ? { meeting_link: joinUrl } : {}),
+        }, { dateKey: original.dateKey, time: original.time }).catch(() => {});
       }
     }
 
     return result;
   } catch (err: any) {
+    if (err?.code === "P2025") return { ok: false, reason: "already_resolved" }; // cancelled or moved just now
     if (err?.code === "P2002" || isSerializationConflict(err)) {
       return { ok: false, reason: "slot_full" };
     }
@@ -1035,6 +1036,30 @@ export async function isAdminEligibleForSlot(
   return true;
 }
 
+/**
+ * After a booking's interviewer changes: puts the new one on the calendar invite.
+ * If that changes the join link (older Teams bookings), everyone is sent the
+ * link that works.
+ */
+export async function updateMeetingForNewInterviewer(bookingId: string): Promise<void> {
+  try {
+    const booking = await db.booking.findUnique({
+      where: { id: bookingId },
+      select: { id: true, projectId: true, adminId: true, dateKey: true, time: true, participantName: true, participantEmail: true },
+    });
+    if (!booking) return;
+    const { newLink } = await updateMeeting(booking.projectId, booking.id);
+    if (!newLink || (await getJoinLink(booking.id)).status !== "confirmed") return;
+    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
+    await sendNotification("booking_confirmation", booking, {
+      meeting_link: newLink,
+      manage_booking_link: `${baseUrl}/manage/${booking.id}`,
+    });
+  } catch (err) {
+    console.error("Failed to update meeting after interviewer change:", err);
+  }
+}
+
 export async function reassignBookingAdmin(
   bookingId: string,
   newAdminId: string,
@@ -1079,6 +1104,7 @@ export async function reassignBookingAdmin(
     beforeState: { dateKey: booking.dateKey, time: booking.time, adminId: booking.adminId },
     afterState: { dateKey: booking.dateKey, time: booking.time, adminId: newAdminId },
   });
+  await updateMeetingForNewInterviewer(booking.id);
 
   return { ok: true, booking: updated };
 }

@@ -12,9 +12,9 @@ export async function recordAudit(input: {
   projectId?: string;
   beforeState?: unknown;
   afterState?: unknown;
-}): Promise<void> {
+}, client: Pick<typeof db, "auditLog"> = db): Promise<void> {
   try {
-    await db.auditLog.create({
+    await client.auditLog.create({
       data: {
         action: input.action,
         actorType: input.actorType,

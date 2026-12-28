@@ -82,10 +82,7 @@ test("default demo aliases remain byte-identical and configurable", async () => 
       "notifications+staff2@eureka-ent.org",
       "notifications+staff3@eureka-ent.org",
     ]);
-    assert.equal(demo.demoRecipientEmail("participant", "notifications+demo-guest-1@eureka-ent.org"), "notifications+demo-guest-1@eureka-ent.org");
-    assert.equal(demo.demoRecipientEmail("participant", "outside@example.test"), "notifications+participant@eureka-ent.org");
-    assert.equal(demo.demoRecipientEmail("admin", "outside@example.test"), "notifications+owner@eureka-ent.org");
-    console.log("RAW demo aliases:", JSON.stringify({ staff: demo.DEMO_STAFF_EMAILS, participant: "notifications+participant@eureka-ent.org", owner: "notifications+owner@eureka-ent.org" }));
+    console.log("RAW demo aliases:", JSON.stringify({ staff: demo.DEMO_STAFF_EMAILS }));
   });
   await withEnv({ DEMO_ADMIN_DOMAIN: "careerconnectionskenya.com" }, () => {
     assert.equal(config.getDemoAliasDomain(), "careerconnectionskenya.com");

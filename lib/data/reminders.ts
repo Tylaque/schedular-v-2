@@ -1,11 +1,12 @@
 import { db } from "@/lib/db";
-import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
+import { DEMO_PROJECT_ID } from "@/lib/demo";
+import { hidesInterviewer } from "@/lib/data/session-types";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
 import { hoursUntilSession } from "@/lib/slotHelpers";
 import { getReminderSchedules } from "@/lib/data/reminder-schedules";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
-import { sessionFields } from "@/lib/session-email";
+import { HIDDEN_INTERVIEWER, sessionFields } from "@/lib/session-email";
 import { ownZone } from "@/lib/timezone";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
 
@@ -93,6 +94,8 @@ export async function sendReminders(): Promise<ReminderResult> {
   const bookings = await db.booking.findMany({
     where: {
       status: "confirmed",
+      // The demo's sessions never take place.
+      projectId: { not: DEMO_PROJECT_ID },
       project: { deletedAt: null },
       dateKey: { gte: firstDate, lte: lastDate },
     },
@@ -111,9 +114,9 @@ export async function sendReminders(): Promise<ReminderResult> {
       admin: {
         select: { name: true },
       },
-      sessionType: {
-        select: { classification: true },
-      },
+      meetingPlatform: true,
+      teamsJoinUrl: true,
+      zoomJoinUrl: true,
     },
   });
 
@@ -122,9 +125,7 @@ export async function sendReminders(): Promise<ReminderResult> {
 
   for (const booking of bookings) {
     const tz = booking.project.timezone || "Africa/Nairobi";
-    const recipientEmail = isDemoProjectId(booking.projectId)
-      ? demoRecipientEmail("participant", booking.participantEmail)
-      : booking.participantEmail;
+    const recipientEmail = booking.participantEmail;
     const hours = hoursUntilSession(booking.dateKey, booking.time, tz);
 
     if (!(hours > 0)) continue; // already started
@@ -148,20 +149,22 @@ export async function sendReminders(): Promise<ReminderResult> {
 
       try {
         const template = await getActiveTemplate(category, booking.projectId);
-        const isFeedback = booking.sessionType?.classification === "FEEDBACK";
+        const hideInterviewer = await hidesInterviewer(booking.id);
+        const joinUrl = booking.meetingPlatform === "zoom" ? booking.zoomJoinUrl : booking.teamsJoinUrl;
         const ctx = {
           participant_name: booking.participantName,
           project_name: booking.project.name ?? "",
           company_name: booking.project.company ?? "",
           // Only how the time reads. When a reminder is due never depends on this.
           ...sessionFields(booking, tz, ownZone(booking.participantTimezone, tz)),
-          admin_name: booking.admin.name ?? "",
-          meeting_link: `${baseUrl}/manage/${booking.id}`,
+          admin_name: hideInterviewer ? HIDDEN_INTERVIEWER : booking.admin.name ?? "",
+          // Without a join link, the booking page says so and who to contact.
+          meeting_link: joinUrl ?? `${baseUrl}/manage/${booking.id}`,
           booking_link: `${baseUrl}/book/${booking.project.slug}`,
           manage_booking_link: `${baseUrl}/manage/${booking.id}`,
           company_logo: "",
           reminder_label: schedule.label,
-          is_feedback: isFeedback ? "true" : "",
+          is_feedback: hideInterviewer ? "true" : "",
         };
         const rendered = renderTemplate(template, ctx);
 

@@ -18,8 +18,8 @@ const FAILURE_LABELS: Record<FailureType, string> = {
   zoom_failed_no_fallback: "Zoom provisioning failed (no fallback)",
   teams_failed_after_zoom_fallback: "Teams fallback failed after Zoom failure",
   email_send_failed: "Email notification send failed",
-  meeting_delete_failed: "Meeting deletion failed",
-  meeting_update_failed: "Meeting reschedule failed",
+  meeting_delete_failed: "Meeting not removed",
+  meeting_update_failed: "Calendar invite needs checking",
 };
 
 function buildDedupKey(projectId: string, bookingId: string, failureType: FailureType): string {
