@@ -16,13 +16,14 @@ import {
 } from "lucide-react";
 import { Project, TIMEZONES } from "@/lib/slotHelpers";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
+import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
 import { TimeSlotList } from "@/components/SlotPicker";
 
 type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" };
+  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" };
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -167,6 +168,8 @@ export default function BookingFlow({
         ? "You've reached the maximum number of bookings for this project."
         : bookingState.reason === "project_unavailable"
         ? "This project is no longer available, so it can't be booked."
+        : bookingState.reason === "project_not_accepting"
+        ? `${NOT_TAKING_BOOKINGS}.`
         : "No interviewer is available for that exact time — please pick another slot."
       : null;
 

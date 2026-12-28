@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { DEMO_SLUG } from "@/lib/demo";
 import { hoursUntilSession } from "@/lib/slotHelpers";
 import { projectNameMatches } from "@/lib/project-name-match";
+import { isTakingBookings } from "@/lib/project-booking";
 import type { Prisma } from "@prisma/client";
 
 // Deleting a project only marks it: the row and everything attached to it stay
@@ -18,11 +19,6 @@ export async function isProjectDeleted(slug: string): Promise<boolean> {
   return row !== null;
 }
 
-export async function isLiveProject(projectId: string): Promise<boolean> {
-  const row = await db.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { id: true } });
-  return row !== null;
-}
-
 /**
  * Call inside any transaction that creates a booking. Holds a shared lock on
  * the project until commit, so a deletion waits for the booking (and then sees
@@ -32,6 +28,21 @@ export async function lockLiveProject(tx: Prisma.TransactionClient, projectId: s
   const rows = await tx.$queryRaw<{ deleted: boolean }[]>`
     SELECT ("deletedAt" IS NOT NULL) AS deleted FROM "Project" WHERE "id" = ${projectId} FOR SHARE`;
   return rows.length === 1 && !rows[0].deleted;
+}
+
+export type BookingRefusal = "project_unavailable" | "project_not_accepting";
+
+/** Why a project can't take a new booking or waitlist entry, or null if it can. */
+export async function bookingRefusal(
+  projectId: string,
+  client: Prisma.TransactionClient = db
+): Promise<BookingRefusal | null> {
+  const project = await client.project.findFirst({
+    where: { id: projectId, deletedAt: null },
+    select: { status: true },
+  });
+  if (!project) return "project_unavailable";
+  return isTakingBookings(project) ? null : "project_not_accepting";
 }
 
 /** Confirmed bookings that have not finished yet, including one in progress. */

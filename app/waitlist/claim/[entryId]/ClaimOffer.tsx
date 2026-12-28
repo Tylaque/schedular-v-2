@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Clock, Check, CalendarDays, Loader2 } from "lucide-react";
 import { claimWaitlistOfferAction } from "@/lib/actions";
+import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
 
 export default function ClaimOffer({
   entry,
@@ -45,7 +46,7 @@ export default function ClaimOffer({
       setState("claimed");
     } else {
       setState("expired");
-      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : "This slot was just taken.");
+      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : result.reason === "project_not_accepting" ? `${NOT_TAKING_BOOKINGS}.` : "This slot was just taken.");
     }
   };
 
