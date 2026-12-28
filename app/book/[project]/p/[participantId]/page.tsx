@@ -1,9 +1,9 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getProjectBySlug } from "@/lib/data/projects";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { getSlotAdminMap } from "@/lib/data/bookings";
 import { getParticipantById } from "@/lib/data/participants";
-import { isProjectDeleted } from "@/lib/data/project-deletion";
+import { resolveBookingLink } from "@/lib/data/project-deletion";
 import { isTakingBookings } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
@@ -17,7 +17,12 @@ export default async function PersonalizedBookPage({
 }) {
   const { project: slug, participantId } = await params;
   const project = await getProjectBySlug(slug);
-  if (!project) return (await isProjectDeleted(slug)) ? <ProjectUnavailable /> : notFound();
+  if (!project) {
+    const link = await resolveBookingLink(slug);
+    if (link === "deleted") return <ProjectUnavailable />;
+    if (!link || link.slug === slug) return notFound();
+    redirect(`/book/${link.slug}/p/${participantId}`);
+  }
   if (!isTakingBookings(project)) return <ProjectUnavailable notTakingBookings />;
 
   const participant = await getParticipantById(participantId);

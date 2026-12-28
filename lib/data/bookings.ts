@@ -185,9 +185,7 @@ async function sendNotification(
       admin_name: admin?.name ?? "",
       time_zone: project.timezone ?? "",
       meeting_link: `${baseUrl}/manage/${booking.id}`,
-      booking_link: isDemo
-        ? `${baseUrl}/book/${project.slug}`
-        : `${baseUrl}/book/${booking.projectId}`,
+      booking_link: `${baseUrl}/book/${project.slug}`,
       company_logo: "",
       is_feedback: isFeedback ? "true" : "",
       meeting_platform_label: meetingPlatformLabel,
@@ -824,7 +822,6 @@ export async function cancelBooking(bookingId: string, actor?: { actorType: stri
     time: booking.time,
     adminId: booking.adminId,
   }, {
-    booking_link: `${baseUrl}/manage/${booking.id}`,
     manage_booking_link: `${baseUrl}/manage/${booking.id}`,
   }).catch(() => {});
 

@@ -26,7 +26,7 @@ import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolCo
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
 import { log } from "@/lib/log";
 import { sendIntegrationFailureAlert } from "@/lib/data/monitoring-alerts";
-import { signManageToken } from "@/lib/manage-token";
+import { signManageAdminToken } from "@/lib/manage-token";
 import type { ZoomAccount } from "@prisma/client";
 
 
@@ -34,6 +34,7 @@ export type ZoomFallbackReason = "zoom_pool_full_no_fallback" | "zoom_provision_
 
 type ProjectForProvision = {
   id: string;
+  slug: string;
   ownerId: string | null;
   name: string;
   company: string;
@@ -102,8 +103,8 @@ async function notifyOwnerAndAudit(input: {
       session_time: input.booking.time,
       time_zone: input.project.timezone,
       meeting_link: "No meeting link available yet — details will follow",
-      booking_link: `${baseUrl}/book/${input.project.id}`,
-      manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageToken(input.booking.id, owner.email))}`,
+      booking_link: `${baseUrl}/book/${input.project.slug}`,
+      manage_booking_link: `${baseUrl}/manage/${input.booking.id}?token=${encodeURIComponent(signManageAdminToken(input.booking.id, owner.email))}`,
       company_logo: "",
       meeting_platform_label: input.fellBackToTeams ? "Microsoft Teams" : "Zoom",
       no_meeting_link: "true",
@@ -296,6 +297,7 @@ export async function provisionMeeting(projectId: string, bookingId: string): Pr
       where: { id: projectId },
       select: {
         id: true,
+        slug: true,
         ownerId: true,
         name: true,
         company: true,

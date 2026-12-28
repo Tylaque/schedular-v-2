@@ -60,13 +60,16 @@ export default async function ManagePage({
 
   // Defense-in-depth: the token is bound to this bookingId and to a specific email.
   // Participant tokens must match the booking's participantEmail.
-  // Admin tokens must match an active admin assigned to this booking's project.
+  // Admin tokens must match an active admin who owns this booking's project or is assigned to it.
   if (verified.scope === "a") {
-    const isAdmin = await db.projectAdmin.findFirst({
+    const projectId = booking.project.id;
+    const isAdmin = await db.admin.findFirst({
       where: {
-        projectId: booking.project.id,
-        admin: { email: verified.email, isActive: true },
+        email: verified.email,
+        isActive: true,
+        OR: [{ ownedProjects: { some: { id: projectId } } }, { projectAssignments: { some: { projectId } } }],
       },
+      select: { id: true },
     });
     if (!isAdmin) return notFound();
   } else {
