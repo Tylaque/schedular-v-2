@@ -1,9 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
+import { FolderOpen } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { restoreProjectAction } from "@/lib/actions";
 import ProjectBadge from "@/components/ProjectBadge";
+import { cardTitleStyle, bodyTextStyle, metaTextStyle, secondaryButton } from "@/lib/design-tokens";
 
 type DeletedProject = {
   id: string;
@@ -63,23 +66,32 @@ export default function DeletedProjectsClient({ projects }: { projects: DeletedP
       </p>
 
       {projects.length === 0 ? (
-        <p className="py-12 text-center text-sm text-gray-600 dark:text-gray-300">There are no deleted projects.</p>
+        <div className="project-card project-card-static flex flex-col items-center py-12 text-center">
+          <FolderOpen className="h-10 w-10 dt-text-muted" aria-hidden="true" />
+          <h2 className="mt-4 dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>
+            Nothing here right now
+          </h2>
+          <p className="mt-1 mb-5 max-w-sm dt-text-secondary" style={{ ...bodyTextStyle, color: undefined }}>
+            If you delete a project, it will wait here so you can bring it back.
+          </p>
+          <Link href="/admin/projects" style={secondaryButton} className="dt-btn-secondary min-h-[44px]">
+            Go to projects
+          </Link>
+        </div>
       ) : (
         <ul className="space-y-3">
           {projects.map((p) => (
             <li
               key={p.id}
-              className="flex flex-wrap items-center gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900"
+              className="project-card project-card-static flex flex-wrap items-center gap-4"
             >
               <ProjectBadge initials={p.initials} color={p.color} />
               <div className="min-w-0 flex-1 basis-40">
-                <h2 className="break-words text-base font-semibold text-gray-900 dark:text-gray-50">{p.name}</h2>
-                <p className="text-sm text-gray-600 dark:text-gray-300">{p.company}</p>
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Deleted {p.deletedOn} by {p.deletedByName}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Kept: {plural(p.bookings, "booking")}, {plural(p.participants, "participant")}
+                <h2 className="break-words dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>{p.name}</h2>
+                <p className="mt-0.5 dt-text-secondary" style={{ ...bodyTextStyle, color: undefined }}>{p.company}</p>
+                <p className="mt-2 dt-text-secondary" style={{ ...metaTextStyle, color: undefined }}>
+                  Deleted {p.deletedOn} by {p.deletedByName} · {plural(p.bookings, "booking")} and{" "}
+                  {plural(p.participants, "participant")} kept
                 </p>
               </div>
               <button
@@ -87,7 +99,8 @@ export default function DeletedProjectsClient({ projects }: { projects: DeletedP
                 onClick={() => restore(p)}
                 disabled={restoringId !== null}
                 aria-label={`Restore ${p.name}`}
-                className="min-h-[44px] rounded-lg bg-brand-500 px-4 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60"
+                style={secondaryButton}
+                className="dt-btn-secondary min-h-[44px] disabled:opacity-60"
               >
                 {restoringId === p.id ? "Restoring…" : "Restore"}
               </button>
