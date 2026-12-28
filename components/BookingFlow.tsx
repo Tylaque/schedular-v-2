@@ -18,6 +18,7 @@ import { deviceTimezone } from "@/lib/timezone-options";
 import { slotsByDay, type Slot } from "@/lib/slots";
 import TimesShownIn from "@/components/TimesShownIn";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
+import { NAME_HAS_ADDRESS, nameHasAddress } from "@/lib/participant-name";
 import { NOT_TAKING_BOOKINGS, type bookingPageProject } from "@/lib/project-booking";
 import { TimeSlotList } from "@/components/SlotPicker";
 
@@ -25,7 +26,10 @@ type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" };
+  | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" };
+
+// Picking another time wouldn't help with these, so the form stays as it is.
+const KEEPS_FORM: string[] = ["rate_limited", "demo_limit_reached", "email_limit_reached", "check_details", "name_has_address"];
 
 function pad(n: number) {
   return n < 10 ? `0${n}` : `${n}`;
@@ -115,6 +119,11 @@ export default function BookingFlow({
 
   const handleConfirm = useCallback(async () => {
     if (!selectedSlot || !name || !email) return;
+    if (nameHasAddress(name)) {
+      setBookingState({ status: "error", reason: "name_has_address" });
+      document.getElementById("booking-name")?.focus();
+      return;
+    }
     setBookingState({ status: "loading" });
     const result = await confirmBookingAction({
       projectId: project.id,
@@ -137,6 +146,7 @@ export default function BookingFlow({
       setBookingState({ status: "idle" });
     } else {
       setBookingState({ status: "error", reason: result.reason });
+      if (KEEPS_FORM.includes(result.reason)) return;
       setTimeout(() => {
         router.refresh();
         setStep("calendar");
@@ -171,12 +181,22 @@ export default function BookingFlow({
     setBookingState({ status: "idle" });
   }
 
+  const clearError = () => setBookingState((s) => (s.status === "error" ? { status: "idle" } : s));
+  // Shown beside the name box instead of at the top.
+  const nameError = bookingState.status === "error" && bookingState.reason === "name_has_address";
+
   const errorMessage =
     bookingState.status === "error"
       ? bookingState.reason === "slot_full"
         ? "That slot was just booked by someone else — please pick another time."
         : bookingState.reason === "rate_limited"
-        ? "Too many booking attempts. Please try again later."
+        ? "Lots of bookings are coming from your network. Please try again in 15 minutes."
+        : bookingState.reason === "email_limit_reached"
+        ? "You've reached today's booking limit. Please try again tomorrow."
+        : bookingState.reason === "check_details"
+        ? "Please check your name and email address, then try again."
+        : bookingState.reason === "name_has_address"
+        ? NAME_HAS_ADDRESS
         : bookingState.reason === "too_short_notice"
         ? "That slot is too close to book — please pick a time with more notice."
         : bookingState.reason === "admin_not_eligible"
@@ -195,8 +215,8 @@ export default function BookingFlow({
   return (
     <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
       <div className="w-full max-w-4xl bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700">
-        {bookingState.status === "error" && errorMessage && (
-          <div className="mx-6 mt-4 bg-red-50 dark:bg-red-900/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm">
+        {errorMessage && !(nameError && step === "details") && (
+          <div role="alert" className="mx-6 mt-4 bg-red-50 dark:bg-red-900/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm">
             {errorMessage}
           </div>
         )}
@@ -339,13 +359,13 @@ export default function BookingFlow({
                             <p className="text-sm text-gray-400 dark:text-gray-500">No open times this day. Join the waitlist:</p>
                             <input
                               value={wlName}
-                              onChange={(e) => setWlName(e.target.value)}
+                              onChange={(e) => { setWlName(e.target.value); clearError(); }}
                               placeholder="Your name"
                               className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
                             />
                             <input
                               value={wlEmail}
-                              onChange={(e) => setWlEmail(e.target.value)}
+                              onChange={(e) => { setWlEmail(e.target.value); clearError(); }}
                               placeholder="Your email"
                               className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
                             />
@@ -427,7 +447,7 @@ export default function BookingFlow({
               {step === "details" && (
                 <div className="max-w-sm mx-auto">
                   <button
-                    onClick={() => setStep(project.choosesInterviewer ? "admin" : "calendar")}
+                    onClick={() => { clearError(); setStep(project.choosesInterviewer ? "admin" : "calendar"); }}
                     className="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 mb-4"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
@@ -438,19 +458,26 @@ export default function BookingFlow({
                   <h3 className="font-bold text-gray-900 dark:text-gray-50 mb-4">Enter your details</h3>
                   <div className="flex flex-col gap-3">
                     <div>
-                      <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Name</label>
+                      <label htmlFor="booking-name" className="text-xs font-medium text-gray-500 dark:text-gray-400">Name</label>
                       <input
+                        id="booking-name"
                         value={name}
-                        onChange={(e) => setName(e.target.value)}
+                        onChange={(e) => { setName(e.target.value); clearError(); }}
                         placeholder="Jane Doe"
-                        className="w-full mt-1 text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
+                        aria-invalid={nameError}
+                        aria-describedby={nameError ? "booking-name-error" : undefined}
+                        className={`w-full mt-1 text-sm border rounded-lg px-3 py-2 dark:bg-gray-800 ${nameError ? "border-red-500 dark:border-red-400" : "border-gray-300 dark:border-gray-600"}`}
                       />
+                      {nameError && (
+                        <p id="booking-name-error" role="alert" className="mt-1 text-xs text-red-700 dark:text-red-300">{errorMessage}</p>
+                      )}
                     </div>
                     <div>
-                      <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Email</label>
+                      <label htmlFor="booking-email" className="text-xs font-medium text-gray-500 dark:text-gray-400">Email</label>
                       <input
+                        id="booking-email"
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => { setEmail(e.target.value); clearError(); }}
                         placeholder="jane@email.com"
                         className="w-full mt-1 text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
                       />

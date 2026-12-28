@@ -48,16 +48,16 @@ test("placeholders survive saving and substituted body values are HTML escaped",
   const rendered = renderTemplate({ subject: "Hi {{participant_name}}", bodyHtml: saved }, {
     participant_name: '<a href=https://evil.test>x</a>', booking_link: "https://example.test/book?x=1&y=2",
   });
-  assert.equal(rendered.subject, "Hi <a href=https://evil.test>x</a>");
-  assert.equal(rendered.bodyHtml, '<p>Hi &lt;a href=https://evil.test&gt;x&lt;/a&gt;</p><a href="https://example.test/book?x=1&amp;y=2">book</a>');
+  assert.equal(rendered.subject, "Hi <a href=https: //evil. test>x</a>");
+  assert.equal(rendered.bodyHtml, '<p>Hi &lt;a href=https: //evil. test&gt;x&lt;/a&gt;</p><a href="https://example.test/book?x=1&amp;y=2">book</a>');
   assert.equal(renderTemplate({ subject: "link", bodyHtml: '<a href="{{booking_link}}">go</a>' }, { booking_link: "javascript:alert(1)" }).bodyHtml, "<a>go</a>");
   for (const audience of ["participant", "admin", "super_admin"]) {
     const message = renderTemplate({ subject: "Booking {{participant_name}}", bodyHtml: "<p>{{participant_name}}</p>" }, { participant_name: "<a href=https://evil.test>x</a>" });
-    assert.equal(message.bodyHtml, "<p>&lt;a href=https://evil.test&gt;x&lt;/a&gt;</p>", `${audience} message`);
+    assert.equal(message.bodyHtml, "<p>&lt;a href=https: //evil. test&gt;x&lt;/a&gt;</p>", `${audience} message`);
     console.log(`RAW ${audience} email attack before: <p><a href=https://evil.test>x</a></p>; after: ${message.bodyHtml}`);
   }
   assert.equal(renderTemplate({ subject: "x\r\nBcc: victim", bodyHtml: "{{participant_name}}" }, { participant_name: "O'Brien Zoë", }).bodyHtml, "O'Brien Zoë");
-  assert.equal(renderTemplate({ subject: "{{participant_name}}", bodyHtml: "" }, { participant_name: "victim\r\nBcc: injected" }).subject, "victimBcc: injected");
+  assert.equal(renderTemplate({ subject: "{{participant_name}}", bodyHtml: "" }, { participant_name: "victim\r\nBcc: injected" }).subject, "victim  Bcc: injected");
   assert.equal(renderTemplate({ subject: "safe\r\nBcc: injected", bodyHtml: "" }, {}).subject, "safeBcc: injected");
 });
 

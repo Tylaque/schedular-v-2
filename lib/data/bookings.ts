@@ -14,9 +14,11 @@ import { hoursUntilSession } from "@/lib/slotHelpers";
 import { isValidTimeZone, localTimeExists, ownZone, sessionStartMs } from "@/lib/timezone";
 import { HIDDEN_INTERVIEWER, sessionFields } from "@/lib/session-email";
 import { signManageAdminToken } from "@/lib/manage-token";
-import { demoLimitReached, isDemoProjectId } from "@/lib/demo";
+import { DEMO_PROJECT_ID, demoLimitReached, isDemoProjectId } from "@/lib/demo";
 import { addParagraph, joinParagraph, renderDemoVisitorEmail } from "@/lib/email-extras";
 import { escapeHtml } from "@/lib/template-utils";
+import { isValidParticipant } from "@/lib/participant-name";
+import { inboxOf } from "@/lib/rate-limit";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
@@ -489,9 +491,34 @@ export async function getParticipantBookingCount(
   tx?: Prisma.TransactionClient,
 ): Promise<number> {
   const client = tx ?? db;
-  return client.booking.count({
-    where: { projectId, participantEmail: participantEmail.toLowerCase().trim(), status: "confirmed" },
+  const wanted = participantEmail.toLowerCase().trim();
+  // Addresses are saved as typed, so compare them ignoring capitals.
+  const similar = await client.booking.findMany({
+    where: { projectId, participantEmail: { contains: wanted, mode: "insensitive" }, status: "confirmed" },
+    select: { participantEmail: true },
   });
+  return similar.filter((b) => b.participantEmail.toLowerCase().trim() === wanted).length;
+}
+
+const EMAIL_LIMIT_MS = 24 * 60 * 60 * 1000;
+const BOOKINGS_PER_EMAIL = 5;
+
+/**
+ * Whether this inbox has had its fill of new bookings in the last 24 hours,
+ * across all projects. Counts the bookings themselves, so a restart doesn't
+ * reset it. Cancelled ones count; moving one doesn't add another.
+ */
+async function emailLimitReached(client: Prisma.TransactionClient, email: string): Promise<boolean> {
+  const recent = await client.booking.findMany({
+    where: {
+      createdAt: { gte: new Date(Date.now() - EMAIL_LIMIT_MS) },
+      rescheduledFromId: null,
+      projectId: { not: DEMO_PROJECT_ID }, // has its own limit
+      participantEmail: { contains: email.trim().slice(email.trim().lastIndexOf("@")), mode: "insensitive" },
+    },
+    select: { participantEmail: true },
+  });
+  return recent.filter((b) => inboxOf(b.participantEmail) === inboxOf(email)).length >= BOOKINGS_PER_EMAIL;
 }
 
 type BookingOk = {
@@ -501,7 +528,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" };
 type BookingResult = BookingOk | BookingErr;
 
 function validZoneOrNull(zone: unknown): string | null {
@@ -517,11 +544,11 @@ export async function createBooking(input: {
   adminId?: string;
   sessionTypeId?: string;
   participantTimezone?: string | null;
-}): Promise<BookingResult> {
-  if (typeof input.participantName !== "string" || input.participantName.length === 0 || input.participantName.length > 200 || /[<>]/.test(input.participantName) ||
-      typeof input.participantEmail !== "string" || input.participantEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(input.participantEmail)) {
-    return { ok: false, reason: "slot_full" };
-  }
+}, { noEmailLimit = false }: {
+  /** For the team, and for people taking up a waitlist offer. Never pass on a visitor's request here. */
+  noEmailLimit?: boolean;
+} = {}): Promise<BookingResult> {
+  if (!isValidParticipant(input.participantName, input.participantEmail)) return { ok: false, reason: "check_details" };
   const recordCreated = (created: BookingOk, client?: Prisma.TransactionClient) =>
     recordAudit({
       action: "booking_created",
@@ -580,6 +607,9 @@ export async function createBooking(input: {
           // One at a time, so bookings made together can't pass the limit.
           if (!(await acquireAdvisoryLock(tx, "demo-limit"))) return { ok: false as const, reason: "slot_full" as const };
           if (await demoLimitReached(tx, input.participantEmail)) return { ok: false as const, reason: "demo_limit_reached" as const };
+        } else if (!noEmailLimit) {
+          if (!(await acquireAdvisoryLock(tx, `bemail:${inboxOf(input.participantEmail)}`))) return { ok: false as const, reason: "slot_full" as const };
+          if (await emailLimitReached(tx, input.participantEmail)) return { ok: false as const, reason: "email_limit_reached" as const };
         }
 
         // Saved with the booking, so it stays true if the type is renamed or the
