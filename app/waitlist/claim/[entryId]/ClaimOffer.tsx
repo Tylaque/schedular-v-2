@@ -52,7 +52,7 @@ export default function ClaimOffer({
       setState("claimed");
     } else {
       setState("expired");
-      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : result.reason === "project_not_accepting" ? `${NOT_TAKING_BOOKINGS}.` : "This slot was just taken.");
+      setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : result.reason === "project_not_accepting" ? `${NOT_TAKING_BOOKINGS}.` : result.reason === "busy" ? "Lots of people are booking right now. Please try again in a moment." : "This slot was just taken.");
     }
   };
 

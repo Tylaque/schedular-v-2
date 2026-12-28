@@ -33,7 +33,7 @@ const LOCK_BACKOFF_MS = 50;
 // P2028. `pg_try_advisory_xact_lock` never blocks: per attempt the hold is a
 // single fast query, and the retry loop keeps "queue and eventually win"
 // semantics for the common case (a competitor's transaction is short), then
-// fails fast with slot_full instead of holding a connection for an unbounded
+// fails fast with "busy" instead of holding a connection for an unbounded
 // wait. The lock is xact-scoped either way, so release-at-commit semantics and
 // the exactly-one-writer guarantee are unchanged.
 async function acquireAdvisoryLock(tx: Prisma.TransactionClient, key: string): Promise<boolean> {
@@ -528,7 +528,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "busy" };
 type BookingResult = BookingOk | BookingErr;
 
 function validZoneOrNull(zone: unknown): string | null {
@@ -580,7 +580,7 @@ export async function createBooking(input: {
         // parallel without phantom serialization aborts.
         const slotLocked = await acquireAdvisoryLock(tx, `bslot:${input.projectId}|${input.dateKey}|${input.time}`);
         if (!slotLocked) {
-          return { ok: false as const, reason: "slot_full" as const };
+          return { ok: false as const, reason: "busy" as const };
         }
 
         if (!(await lockLiveProject(tx, input.projectId))) {
@@ -608,7 +608,7 @@ export async function createBooking(input: {
           if (!(await acquireAdvisoryLock(tx, "demo-limit"))) return { ok: false as const, reason: "slot_full" as const };
           if (await demoLimitReached(tx, input.participantEmail)) return { ok: false as const, reason: "demo_limit_reached" as const };
         } else if (!noEmailLimit) {
-          if (!(await acquireAdvisoryLock(tx, `bemail:${inboxOf(input.participantEmail)}`))) return { ok: false as const, reason: "slot_full" as const };
+          if (!(await acquireAdvisoryLock(tx, `bemail:${inboxOf(input.participantEmail)}`))) return { ok: false as const, reason: "busy" as const };
           if (await emailLimitReached(tx, input.participantEmail)) return { ok: false as const, reason: "email_limit_reached" as const };
         }
 
@@ -681,6 +681,7 @@ export async function createBooking(input: {
           }
         } else {
           // AUTO mode (default): system picks the admin. Any passed adminId is ignored.
+          let busy = false; // someone is free, but other bookings kept us waiting for them
           for (let attempt = 0; attempt < 3; attempt++) {
             const picked = await pickAvailableAdmin(
               input.projectId,
@@ -688,16 +689,17 @@ export async function createBooking(input: {
               input.time,
               tx
             );
+            busy = false;
             if (!picked) break;
             const adminLocked = await acquireAdvisoryLock(tx, `badm:${picked.id}`);
-            if (!adminLocked) continue;
+            if (!adminLocked) { busy = true; continue; }
             if (await isAdminEligibleForSlot(input.projectId, picked.id, input.dateKey, input.time, tx)) {
               admin = picked;
               break;
             }
           }
           if (!admin) {
-            return { ok: false as const, reason: "no_admin_available" as const };
+            return { ok: false as const, reason: busy ? "busy" as const : "no_admin_available" as const };
           }
         }
 
@@ -748,7 +750,7 @@ export async function createBooking(input: {
       },
       {
         isolationLevel: "ReadCommitted",
-        maxWait: 5000,
+        maxWait: 15000, // a whole group may be booking at once
         timeout: 10000,
       }
     );
@@ -802,6 +804,8 @@ export async function createBooking(input: {
       await rescindOffersForSlot(input.projectId, input.dateKey, input.time).catch(() => {});
       return { ok: false, reason: "slot_full" };
     }
+    // Too many bookings at once to get a turn in time. Nothing was saved.
+    if (err?.code === "P2028") return { ok: false, reason: "busy" };
     throw err;
   }
 }

@@ -40,7 +40,7 @@ before(async () => {
       await db.emailTemplate.create({ data: { category: type.category, audience, projectId: p.id, ...(type === pinType ? { subject: "Code for {{participant_name}}", bodyHtml: "<p>Hi {{participant_name}}, {{pin}}</p>" } : starterTemplate(type.category, audience)) } });
 });
 beforeEach(() => { __resetRateLimitsForTests(); runtime.session = null; runtime.headerValues = { "x-forwarded-for": "203.0.113.1" }; });
-after(async () => { await db.zoomAccount.deleteMany({ where: { zoomUserId: `z-${s}` } }); await cleanUp(); await db.$disconnect(); });
+after(async () => { await quiet(); await db.zoomAccount.deleteMany({ where: { zoomUserId: `z-${s}` } }); await cleanUp(); await db.$disconnect(); });
 
 // Every call gets its own free half hour.
 let slot = 0;
@@ -164,14 +164,51 @@ test("booking as badsite.com: every real email and invite has no link to it", as
   for (const e of graph.events.values()) assert.doesNotMatch(JSON.stringify([e.subject, e.attendees, e.body]), /badsite\.\S/);
 });
 
-test("30 people on one network can book together; the 31st is asked to wait, and other networks aren't", async () => {
+test("50 people on one network can book; the 51st is asked to wait, and other networks aren't", async () => {
   const results = [];
-  for (let i = 0; i < 31; i++) results.push(await confirmBookingAction(input(mail(`office${i}`))));
-  assert.deepEqual(results.slice(0, 30).filter((r) => !r.ok), []);
-  assert.deepEqual(results[30], { ok: false, reason: "rate_limited" });
+  for (let i = 0; i < 51; i++) results.push(await confirmBookingAction(input(mail(`office${i}`))));
+  assert.deepEqual(results.slice(0, 50).filter((r) => !r.ok), []);
+  assert.deepEqual(results[50], { ok: false, reason: "rate_limited" });
   assert.deepEqual(await joinWaitlistAction({ projectId: other.id, name: "Pat", email: mail("wl") }), { ok: true }, "counted separately");
   runtime.headerValues = { "x-forwarded-for": "203.0.113.2" };
   assert.equal((await confirmBookingAction(input(mail("elsewhere")))).ok, true);
+});
+
+test("a group on one network booking at the same moment: no slot is taken twice, and extra people are told to wait", async () => {
+  // Two interviewers and 12 times, so 24 places for 55 people.
+  const hosts = [await person("Group One"), await person("Group Two")];
+  const group = await makeProject(owner, hosts, { sessionCapacity: 2 });
+  const times = Array.from({ length: 12 }, (_, i) => `${String(8 + i).padStart(2, "0")}:00`);
+  const results = await Promise.all(Array.from({ length: 55 }, (_, i) =>
+    confirmBookingAction({ projectId: group.id, dateKey: day(5), time: times[i % 12], participantName: "Pat Jones", participantEmail: mail(`group${i}`) })));
+  const tally = {};
+  for (const r of results) { const key = r.ok ? "booked" : r.reason; tally[key] = (tally[key] ?? 0) + 1; }
+  assert.equal(tally.rate_limited, 5, JSON.stringify(tally));
+  // On a slow machine a few may be asked to try again, but nobody is told a free place is gone.
+  assert.ok((tally.booked ?? 0) + (tally.busy ?? 0) >= 24 && tally.booked <= 24, JSON.stringify(tally));
+  assert.equal(tally.booked + (tally.busy ?? 0) + (tally.slot_full ?? 0), 50, JSON.stringify(tally));
+
+  const saved = await db.booking.findMany({ where: { projectId: group.id } });
+  assert.equal(saved.length, tally.booked, "only the people told they're booked are saved");
+  assert.equal(new Set(saved.map((b) => `${b.adminId} ${b.time}`)).size, tally.booked, "each interviewer has one person at a time");
+  assert.equal(new Set(saved.map((b) => b.participantEmail)).size, tally.booked);
+  results.forEach((r, i) => assert.equal(saved.some((b) => b.participantEmail === mail(`group${i}`)), r.ok));
+});
+
+test("when bookings queue too long, people are asked to try again and nothing is saved", async () => {
+  const busy = { ok: false, reason: "busy" };
+  const asked = input(mail("queued"));
+  // The database couldn't start in time.
+  const real = db.$transaction;
+  db.$transaction = async () => { throw Object.assign(new Error("Unable to start a transaction in the given time."), { code: "P2028" }); };
+  try { assert.deepEqual(await confirmBookingAction(asked), busy); } finally { db.$transaction = real; }
+  // The only interviewer is held up by someone else's booking.
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext(${`badm:${host.id}`})) AS held`;
+    assert.deepEqual(await confirmBookingAction(asked), busy);
+  }, { timeout: 15000 });
+  assert.equal(await count({ participantEmail: mail("queued") }), 0);
+  assert.equal((await confirmBookingAction(asked)).ok, true, "trying again works");
 });
 
 test("one inbox gets 5 new bookings a day, across projects, spellings, cancellations and restarts", async () => {
@@ -209,7 +246,7 @@ test("8 bookings sent at the same moment still stop at 5", async () => {
 
 test("signed-in team members aren't held up by either limit; a switched-off account is", async () => {
   runtime.session = { user: { id: host.id } };
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 52; i++) {
     const result = await confirmBookingAction(input(mail("byadmin")));
     assert.equal(result.ok, true, `${i}: ${JSON.stringify(result)}`);
   }
