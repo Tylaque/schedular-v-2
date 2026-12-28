@@ -46,7 +46,7 @@ export async function bookingRefusal(
 }
 
 /** Confirmed bookings that have not finished yet, including one in progress. */
-async function countUpcomingBookings(
+export async function countUpcomingBookings(
   client: Prisma.TransactionClient,
   project: { id: string; timezone: string; durationMinutes: number }
 ): Promise<number> {

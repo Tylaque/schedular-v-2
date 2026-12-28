@@ -14,10 +14,11 @@ import {
   CalendarDays,
   Loader2,
 } from "lucide-react";
-import { Project, TIMEZONES } from "@/lib/slotHelpers";
+import type { Project } from "@/lib/slotHelpers";
+import { sessionStartMs, zoneLabel } from "@/lib/timezone";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
 import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
-import { TimeSlotList } from "@/components/SlotPicker";
+import { TimeSlotList, formatTime } from "@/components/SlotPicker";
 
 type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
@@ -64,14 +65,13 @@ export default function BookingFlow({
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("calendar");
-  const [tz, setTz] = useState(TIMEZONES[0]);
   const [name, setName] = useState(prefillName ?? "");
   const [email, setEmail] = useState(prefillEmail ?? "");
   const [bookingState, setBookingState] = useState<BookingState>({ status: "idle" });
   const [confirmedAdminName, setConfirmedAdminName] = useState<string | null>(null);
   const [confirmedMeetingPlatform, setConfirmedMeetingPlatform] = useState<string | null>(null);
   const [confirmedJoinUrl, setConfirmedJoinUrl] = useState<string | null>(null);
-  const [confirmedFallbackReason, setConfirmedFallbackReason] = useState<string | null>(null);
+  const [calendarInviteSent, setCalendarInviteSent] = useState(false);
   const [wlName, setWlName] = useState("");
   const [wlEmail, setWlEmail] = useState("");
   const [wlSubmitted, setWlSubmitted] = useState(false);
@@ -90,18 +90,21 @@ export default function BookingFlow({
   for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(monthCursor.getFullYear(), monthCursor.getMonth(), d));
 
   const selectedSlots = selectedDateKey ? availabilityState[selectedDateKey] || [] : [];
-  const selectedDateObj = selectedDateKey ? new Date(selectedDateKey) : null;
+  // The "T00:00:00" keeps this the same day for people in every timezone.
+  const selectedDateObj = selectedDateKey ? new Date(selectedDateKey + "T00:00:00") : null;
+  // The offset on the chosen day, which can differ from today's.
+  const tz = zoneLabel(
+    project.timezone,
+    selectedDateKey ? new Date(sessionStartMs(selectedDateKey, selectedTime ?? "12:00", project.timezone)) : today,
+  );
 
   // Coarse day-level filter: grays out entire days where all slots fall within
   // the notice window. The backend (getConsolidatedAvailability) now performs
   // the real min-notice filtering per-slot using IANA-timezone-aware calculation,
   // so this is a UX optimization — not the source of truth.
   function isPast(d: Date) {
-    const cutoff = new Date(today);
-    cutoff.setHours(cutoff.getHours() + project.minNoticeHours);
-    const endOfDay = new Date(d);
-    endOfDay.setHours(23, 59, 59, 999);
-    return endOfDay < cutoff;
+    const cutoff = today.getTime() + project.minNoticeHours * 3600000;
+    return sessionStartMs(dateKey(d), "23:59", project.timezone) < cutoff;
   }
 
   const handleConfirm = useCallback(async () => {
@@ -122,7 +125,7 @@ export default function BookingFlow({
       setConfirmedJoinUrl(
         result.meetingPlatform === "zoom" ? result.zoomJoinUrl : result.teamsJoinUrl
       );
-      setConfirmedFallbackReason(result.meetingFallbackReason);
+      setCalendarInviteSent(result.calendarInviteSent);
       setStep("confirmed");
       setBookingState({ status: "idle" });
     } else {
@@ -140,6 +143,13 @@ export default function BookingFlow({
     }
   }, [selectedDateKey, selectedTime, name, email, project.id, router, participantId, selectedAdminId]);
 
+  // Only Teams bookings get a calendar invite, and a link may not exist yet.
+  const onTheirWay = calendarInviteSent
+    ? "A calendar invite and your Teams link are"
+    : confirmedJoinUrl
+      ? `Your confirmation and ${confirmedMeetingPlatform === "zoom" ? "Zoom" : "Teams"} link are`
+      : "Your confirmation is";
+
   function resetAll() {
     setStep("calendar");
     setSelectedDateKey(null);
@@ -150,7 +160,7 @@ export default function BookingFlow({
     setConfirmedAdminName(null);
     setConfirmedMeetingPlatform(null);
     setConfirmedJoinUrl(null);
-    setConfirmedFallbackReason(null);
+    setCalendarInviteSent(false);
     setBookingState({ status: "idle" });
   }
 
@@ -201,19 +211,9 @@ export default function BookingFlow({
                   {project.defaultSessionType.name}
                 </div>
               )}
-              <div className="pt-2">
-                <label className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                  <Globe className="w-3.5 h-3.5" /> Time zone
-                </label>
-                <select
-                  value={tz}
-                  onChange={(e) => setTz(e.target.value)}
-                  className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200"
-                >
-                  {TIMEZONES.map((z) => (
-                    <option key={z} value={z}>{z}</option>
-                  ))}
-                </select>
+              <div className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <Globe className="mt-0.5 w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500" />
+                <span>Times are shown in {tz}</span>
               </div>
             </div>
 
@@ -397,7 +397,7 @@ export default function BookingFlow({
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                   <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime}
+                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime && formatTime(selectedTime)}, {tz}
                   </div>
                   <h3 className="font-bold text-gray-900 dark:text-gray-50 mb-4">Choose your interviewer</h3>
                   <div className="flex flex-col gap-2">
@@ -437,7 +437,7 @@ export default function BookingFlow({
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                   <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime}
+                    {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · {selectedTime && formatTime(selectedTime)}, {tz}
                   </div>
                   <h3 className="font-bold text-gray-900 dark:text-gray-50 mb-4">Enter your details</h3>
                   <div className="flex flex-col gap-3">
@@ -481,7 +481,7 @@ export default function BookingFlow({
               <Check className="w-7 h-7 text-emerald-600 dark:text-emerald-300" />
             </div>
             <h3 className="text-xl font-bold text-gray-900 dark:text-gray-50 mb-1">You're booked, {name.split(" ")[0]}</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">A calendar invite and meeting link are on their way to {email}.</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">{onTheirWay} on {confirmedJoinUrl || calendarInviteSent ? "their" : "its"} way to {email}.</p>
 
             <div className="w-full max-w-sm rounded-xl border-2 border-dashed border-brand-100 bg-brand-50/50 relative dark:border-brand-700 dark:bg-brand-700/20">
               <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-50 dark:bg-gray-950 border-2 border-dashed border-brand-100 dark:border-brand-700" />
@@ -494,8 +494,8 @@ export default function BookingFlow({
                   {selectedDateObj?.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
                 </div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
-                  <Clock className="w-4 h-4 text-gray-400 dark:text-gray-500" />
-                  {selectedTime} · {project.durationMinutes} min · {tz}
+                  <Clock className="w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500" />
+                  {selectedTime && formatTime(selectedTime)} · {project.durationMinutes} min · {tz}
                 </div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">
                   <Users className="w-4 h-4 text-gray-400 dark:text-gray-500" />
@@ -507,9 +507,9 @@ export default function BookingFlow({
                     Join {confirmedMeetingPlatform === "zoom" ? "Zoom" : "Microsoft Teams"} meeting
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400 font-medium mt-3 pt-3 border-t border-amber-100 dark:border-amber-700">
-                    <Video className="w-4 h-4" />
-                    {confirmedFallbackReason ? "Meeting link pending — you'll receive it shortly" : "Meeting link will be sent to your email"}
+                  <div className="flex items-start gap-2 text-sm text-amber-600 dark:text-amber-400 font-medium mt-3 pt-3 border-t border-amber-100 dark:border-amber-700">
+                    <Video className="mt-0.5 w-4 h-4 shrink-0" />
+                    There’s no meeting link yet. If you don’t have one before your session, please contact {project.company}.
                   </div>
                 )}
               </div>

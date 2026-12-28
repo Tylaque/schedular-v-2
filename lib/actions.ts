@@ -10,12 +10,14 @@ import type { EmailAudience, EmailCategory } from "@prisma/client";
 import {
   createProject as dataCreateProject,
   getProjectBySlug,
+  TimezoneLockedError,
   updateProject as dataUpdateProject,
 } from "@/lib/data/projects";
 import { canManageProject, requireActiveSession, requireRole, requireProjectAccess, requireBookingAccess, type AuthorizationActor } from "@/lib/authz";
 import { bookingRefusal, deleteProject, previewProjectDeletion, restoreProject } from "@/lib/data/project-deletion";
 import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
 import { logoInitialsError } from "@/lib/logo-initials";
+import { isValidTimeZone, TIMEZONE_ERROR } from "@/lib/timezone";
 import { setAdminAvailabilityBulk } from "@/lib/data/availability";
 import { createBooking, cancelBooking } from "@/lib/data/bookings";
 import { isSessionInPast } from "@/lib/slotHelpers";
@@ -116,6 +118,7 @@ export async function createProjectAction(formData: {
   if (formData.availabilityPeriodDays < 1 || formData.availabilityPeriodDays > 365) return;
   const initialsError = logoInitialsError(formData.branding.logoInitial);
   if (initialsError) return { ok: false as const, reason: initialsError };
+  if (!isValidTimeZone(formData.timezone)) return { ok: false as const, reason: TIMEZONE_ERROR };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId ?? actor.id : actor.id;
   const created = await dataCreateProject({ ...formData, ownerId: effectiveOwnerId });
@@ -152,7 +155,7 @@ export async function confirmBookingAction(input: {
   adminId?: string;
   sessionTypeId?: string;
 }): Promise<
-  | { ok: true; adminName: string; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
+  | { ok: true; adminName: string; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
   | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" }
 > {
   if (!input.projectId || !isValidBookingParticipant(input.participantName, input.participantEmail)) {
@@ -186,11 +189,12 @@ export async function confirmBookingAction(input: {
     revalidatePath(`/book/${input.projectId}`);
     const booking = await db.booking.findUnique({
       where: { id: result.booking.id },
-      select: { meetingPlatform: true, zoomJoinUrl: true, teamsJoinUrl: true, meetingFallbackReason: true },
+      select: { meetingPlatform: true, zoomJoinUrl: true, teamsJoinUrl: true, meetingFallbackReason: true, calendarEventId: true },
     });
     return {
       ok: true,
       adminName: result.admin.name,
+      calendarInviteSent: !!booking?.calendarEventId,
       meetingPlatform: booking?.meetingPlatform ?? null,
       zoomJoinUrl: booking?.zoomJoinUrl ?? null,
       teamsJoinUrl: booking?.teamsJoinUrl ?? null,
@@ -252,10 +256,20 @@ export async function updateProjectAction(
   }
   const initialsError = logoInitialsError(formData.branding.logoInitial, project.branding.logoInitial);
   if (initialsError) return { ok: false, reason: initialsError };
+  // An older project may hold a timezone we no longer accept; it can keep it.
+  if (formData.timezone !== project.timezone && !isValidTimeZone(formData.timezone)) {
+    return { ok: false, reason: TIMEZONE_ERROR };
+  }
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId : actor.id;
   const wasActive = project.status === "active";
-  const result = await dataUpdateProject(slug, { ...formData, ownerId: effectiveOwnerId });
+  let result: Awaited<ReturnType<typeof dataUpdateProject>>;
+  try {
+    result = await dataUpdateProject(slug, { ...formData, ownerId: effectiveOwnerId });
+  } catch (err) {
+    if (err instanceof TimezoneLockedError) return { ok: false, reason: err.message };
+    throw err;
+  }
   if (formData.reminderSchedules) {
     await upsertReminderSchedules(project.id, formData.reminderSchedules);
   }

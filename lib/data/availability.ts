@@ -4,6 +4,7 @@ import { expireStaleOffers } from "@/lib/data/waitlist";
 import { getParticipantBookingCount } from "@/lib/data/bookings";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
+import { localTimeExists, todayKeyIn } from "@/lib/timezone";
 
 export async function setAdminAvailabilityBulk(
   projectId: string,
@@ -160,12 +161,11 @@ export async function getConsolidatedAvailability(
   if (_debug) console.log(`[avail:perf] Phase 2 (cert gate): ${(performance.now() - _t1).toFixed(0)}ms`);
   if (certifiedIds.length === 0) return {};
 
-  // Determine the date window
-  const now = new Date();
-  const fromDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const endDate = new Date(now);
-  endDate.setDate(endDate.getDate() + project.availabilityPeriodDays);
-  const toDate = `${endDate.getFullYear()}-${String(endDate.getMonth() + 1).padStart(2, "0")}-${String(endDate.getDate()).padStart(2, "0")}`;
+  // Determine the date window, starting from today where the project is
+  const fromDate = todayKeyIn(project.timezone);
+  const endDate = new Date(fromDate + "T00:00:00Z");
+  endDate.setUTCDate(endDate.getUTCDate() + project.availabilityPeriodDays);
+  const toDate = fmtDate(endDate);
 
   // Generate candidate time slots from project's dailyStart/dailyEnd/duration
   const startMin = parseTime(project.dailyStart);
@@ -253,6 +253,7 @@ export async function getConsolidatedAvailability(
         // Uses the same IANA-timezone-aware calculation as the booking-time check
         // in createBooking (bookings.ts).
         if (hoursUntilSession(dateKey, time, project.timezone) < project.minNoticeHours) continue;
+        if (!localTimeExists(dateKey, time, project.timezone)) continue;
 
         const dateRanges = rangesByDate[dateKey] ?? [];
         let slotBookable = false;

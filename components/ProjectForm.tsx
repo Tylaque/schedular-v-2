@@ -7,7 +7,9 @@ import { createProjectAction, updateProjectAction, inviteAssociateAction, setPro
 import type { Project } from "@/lib/slotHelpers";
 import { OwnerGraphStatus } from "@/components/OwnerGraphStatus";
 import ProjectBadge from "@/components/ProjectBadge";
-import { LOGO_INITIALS_ERROR, LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
+import TimezonePicker from "@/components/TimezonePicker";
+import { isValidTimeZone, timezoneLockedMessage, TIMEZONE_ERROR } from "@/lib/timezone";
+import { LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
 import AdminCertificationsEditor from "@/components/AdminCertificationsEditor";
 
 const STATUS_OPTIONS: {
@@ -75,6 +77,7 @@ export default function ProjectForm({
   initialRequirements = [],
   certificationsByAdmin = {},
   sessionTypes = [],
+  upcomingSessions = 0,
 }: {
   mode: "create" | "edit";
   initialProject?: Project;
@@ -83,6 +86,7 @@ export default function ProjectForm({
   initialRequirements?: string[];
   certificationsByAdmin?: Record<string, string[]>;
   sessionTypes?: { id: string; name: string }[];
+  upcomingSessions?: number;
 }) {
   const router = useRouter();
   const isEdit = mode === "edit";
@@ -233,7 +237,7 @@ export default function ProjectForm({
     if (!data.company.trim()) errs.company = "Company is required.";
     const initialsError = logoInitialsError(data.logoInitial, initialProject?.branding.logoInitial);
     if (initialsError) errs.logoInitial = initialsError;
-    if (!data.timezone.trim()) errs.timezone = "Timezone is required.";
+    if (data.timezone !== initialProject?.timezone && !isValidTimeZone(data.timezone)) errs.timezone = TIMEZONE_ERROR;
     if (data.dailyEnd <= data.dailyStart) errs.dailyEnd = "End time must be after start time.";
     if (data.durationMinutes < 5 || data.durationMinutes > 480) errs.durationMinutes = "Must be 5–480 minutes.";
     if (data.minNoticeHours < 0) errs.minNoticeHours = "Cannot be negative.";
@@ -309,7 +313,7 @@ export default function ProjectForm({
             router.push("/admin/projects");
           }
         } else {
-          setSaveError(result.reason === "unauthorized" ? "You do not have permission to edit this project." : result.reason === LOGO_INITIALS_ERROR ? LOGO_INITIALS_ERROR : "Failed to save project.");
+          setSaveError(result.reason === "unauthorized" ? "You do not have permission to edit this project." : result.reason);
         }
       } else {
         const result = await createProjectAction(formPayload);
@@ -529,16 +533,12 @@ export default function ProjectForm({
               </p>
             </div>
           </div>
-          <div>
-            <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Timezone</label>
-            <input
-              value={data.timezone}
-              onChange={(e) => update("timezone", e.target.value)}
-              className="w-full mt-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
-              placeholder="Africa/Nairobi"
-            />
-            {errors.timezone && <p className="text-xs text-red-600 mt-1 dark:text-red-300">{errors.timezone}</p>}
-          </div>
+          <TimezonePicker
+            value={data.timezone}
+            onChange={(zone) => update("timezone", zone)}
+            error={errors.timezone}
+            lockedReason={upcomingSessions > 0 ? timezoneLockedMessage(upcomingSessions) : undefined}
+          />
           <div>
             <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Booking deadline (days before end)</label>
             <input

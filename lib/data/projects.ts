@@ -2,6 +2,8 @@ import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
 import { offboardAdminFromProject } from "@/lib/data/offboarding";
 import { DEMO_SLUG } from "@/lib/demo";
+import { countUpcomingBookings } from "@/lib/data/project-deletion";
+import { timezoneLockedMessage } from "@/lib/timezone";
 
 export type ProjectWithAdmins = {
   id: string;
@@ -253,6 +255,12 @@ export type OffboardingSummary = {
   flagged: { bookingId: string; reason: string }[];
 };
 
+export class TimezoneLockedError extends Error {
+  constructor(upcoming: number) {
+    super(timezoneLockedMessage(upcoming));
+  }
+}
+
 export async function updateProject(
   slug: string,
   updates: {
@@ -315,6 +323,16 @@ export async function updateProject(
   };
 
   const row = await db.$transaction(async (tx) => {
+    if (updates.timezone !== existing.timezone) {
+      // Locking first means a booking being made right now is counted, or waits.
+      const [current] = await tx.$queryRaw<{ id: string; timezone: string; durationMinutes: number }[]>`
+        SELECT "id", "timezone", "durationMinutes" FROM "Project" WHERE "id" = ${existing.id} FOR UPDATE`;
+      if (current && updates.timezone !== current.timezone) {
+        const upcoming = await countUpcomingBookings(tx, current);
+        if (upcoming > 0) throw new TimezoneLockedError(upcoming);
+      }
+    }
+
     // Reconcile admin assignments
     await tx.projectAdmin.deleteMany({ where: { projectId: existing.id } });
     if (updates.adminIds.length > 0) {
