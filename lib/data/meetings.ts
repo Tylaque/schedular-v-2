@@ -1,8 +1,10 @@
 // Meeting provisioning orchestration.
 //
-// Teams logic (create/delete/update via Microsoft Graph) moved here unchanged
-// from lib/data/bookings.ts. Zoom provisioning is layered on top and follows
-// the project's meetingPlatformPreference:
+// A Teams session is one calendar invite in the project owner's calendar, which
+// contains the Teams link. Older bookings may also have a separate Teams meeting
+// (teamsMeetingId) with a different link; it is removed when they are next
+// changed, so one link is left. Zoom follows the project's
+// meetingPlatformPreference:
 //
 //   teams → Teams only (no Zoom attempt).
 //   zoom  → Zoom only. If the pool is full or the Zoom API fails, the booking
@@ -21,7 +23,11 @@ import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
 import { logNotification } from "@/lib/data/notifications";
 import { stripHtml } from "@/lib/html-to-text";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
-import { createMeetingEvent, deleteMeetingEvent, updateMeetingEventTime } from "@/lib/graph/client";
+import {
+  createInvite, createSeparateMeeting, deleteInvite, deleteSeparateMeeting, updateInvite,
+  type BookingMeetingInfo, type GraphFailure,
+} from "@/lib/graph/client";
+import { hidesInterviewer } from "@/lib/data/session-types";
 import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolConfigured } from "@/lib/zoom/client";
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
 import { sessionFields } from "@/lib/session-email";
@@ -170,14 +176,11 @@ async function notifyOwnerAndAudit(input: {
   }
 }
 
-async function provisionTeamsMeeting(
-  project: ProjectForProvision,
-  booking: BookingForProvision,
-  zoomFallbackReason?: ZoomFallbackReason
-) {
-  const result = await createMeetingEvent(project.ownerId!, {
-    id: booking.id,
-    projectId: booking.projectId,
+async function inviteInfo(
+  project: { timezone: string; durationMinutes: number },
+  booking: { id: string; participantName: string; participantEmail: string; adminId: string; dateKey: string; time: string },
+): Promise<BookingMeetingInfo> {
+  return {
     participantName: booking.participantName,
     participantEmail: booking.participantEmail,
     adminId: booking.adminId,
@@ -185,12 +188,34 @@ async function provisionTeamsMeeting(
     time: booking.time,
     timezone: project.timezone,
     durationMinutes: project.durationMinutes,
-  });
+    hideInterviewer: await hidesInterviewer(booking.id),
+  };
+}
+
+async function createTeamsMeeting(
+  ownerId: string,
+  info: BookingMeetingInfo,
+): Promise<{ calendarEventId?: string; teamsMeetingId?: string; joinUrl?: string } | GraphFailure> {
+  const invite = await createInvite(ownerId, info);
+  if (!("error" in invite)) return invite;
+  // Some accounts can host Teams meetings but have no calendar. A link without
+  // an invite is better than no link.
+  const separate = await createSeparateMeeting(ownerId, info);
+  return "error" in separate ? invite : separate;
+}
+
+async function provisionTeamsMeeting(
+  project: ProjectForProvision,
+  booking: BookingForProvision,
+  zoomFallbackReason?: ZoomFallbackReason
+) {
+  const result = await createTeamsMeeting(project.ownerId!, await inviteInfo(project, booking));
 
   if ("error" in result) {
     const statusMap = {
       personal: "failed_personal_account" as const,
       insufficient_permissions: "failed_insufficient_permissions" as const,
+      not_found: "failed_unknown" as const,
       unknown: "failed_unknown" as const,
     };
     log("error", "teams", "Teams provisioning failed", {
@@ -245,6 +270,14 @@ async function provisionTeamsMeeting(
       ...(zoomFallbackReason ? { meetingFallbackReason: zoomFallbackReason } : {}),
     },
   });
+  if (!result.joinUrl) {
+    sendIntegrationFailureAlert({
+      projectId: project.id,
+      bookingId: booking.id,
+      failureType: "teams_provision_failed",
+      detail: "The calendar invite was sent, but Microsoft did not give us its Teams link.",
+    }).catch(() => {});
+  }
 
   if (zoomFallbackReason) {
     await notifyOwnerAndAudit({
@@ -292,6 +325,27 @@ async function markZoomFailed(
  * booking creation; also the single entry point for tests.
  */
 export async function provisionMeeting(projectId: string, bookingId: string): Promise<void> {
+  await createMeeting(projectId, bookingId);
+  await settleMeeting(projectId, bookingId);
+}
+
+/**
+ * A booking can be cancelled or moved while Microsoft or Zoom is still replying.
+ * Removes what was just made for it, and gives the booking it moved to its own.
+ */
+async function settleMeeting(projectId: string, bookingId: string): Promise<void> {
+  const ids = { calendarEventId: true, teamsMeetingId: true, zoomMeetingId: true };
+  const booking = await db.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true, ...ids, rescheduledTo: { select: { id: true, meetingPlatform: true, ...ids } } },
+  });
+  if (booking?.status !== "cancelled" && booking?.status !== "rescheduled") return;
+  const next = booking.rescheduledTo;
+  await removeMeeting(projectId, bookingId, next ?? undefined);
+  if (next && !next.meetingPlatform) await provisionMeeting(projectId, next.id);
+}
+
+async function createMeeting(projectId: string, bookingId: string): Promise<void> {
   const [project, booking] = await Promise.all([
     db.project.findUnique({
       where: { id: projectId },
@@ -319,10 +373,11 @@ export async function provisionMeeting(projectId: string, bookingId: string): Pr
         time: true,
         meetingPlatform: true,
         zoomAccountId: true,
+        status: true,
       },
     }),
   ]);
-  if (!project?.ownerId || !booking) return;
+  if (!project?.ownerId || booking?.status !== "confirmed") return;
   if (booking.meetingPlatform) return; // already provisioned
 
   const pref = project.meetingPlatformPreference;
@@ -401,86 +456,131 @@ export async function provisionMeeting(projectId: string, bookingId: string): Pr
 }
 
 /**
- * Delete the live meeting (Teams and/or Zoom) for a booking on cancellation.
+ * Whose calendar an invite may be in: the owner's now, then any earlier owner's.
+ * An invite stays in the calendar of whoever owned the project when it was sent.
  */
-export async function removeMeeting(projectId: string, bookingId: string): Promise<void> {
+async function possibleOwners(projectId: string, ownerId: string): Promise<string[]> {
+  const changes = await db.auditLog.findMany({
+    where: { projectId, action: "project_updated" },
+    orderBy: { createdAt: "desc" },
+    select: { beforeState: true },
+  });
+  const earlier = changes.map((c) => (c.beforeState as { ownerId?: unknown } | null)?.ownerId);
+  return [...new Set([ownerId, ...earlier.filter((id): id is string => typeof id === "string" && id !== "")])];
+}
+
+/** Tries each owner until one succeeds. "not_found" means it is in none of their calendars. */
+async function asOwner<T extends object>(owners: string[], run: (ownerId: string) => Promise<T | GraphFailure>): Promise<T | GraphFailure> {
+  let failure: GraphFailure = { error: "not_found" };
+  for (const ownerId of owners) {
+    const result = await run(ownerId);
+    if (!("error" in result)) return result;
+    if (failure.error === "not_found") failure = result as GraphFailure;
+  }
+  return failure;
+}
+
+const reason = (failure: GraphFailure) => failure.detail ?? failure.error;
+
+type MeetingIds = { calendarEventId: string | null; teamsMeetingId: string | null; zoomMeetingId: string | null };
+
+/**
+ * Removes a booking's invite and meeting. Anything also used by `keep`, the
+ * booking it was moved to, is left alone. What was removed is cleared from the
+ * booking, so an invite still recorded on a cancelled booking was left behind.
+ */
+export async function removeMeeting(projectId: string, bookingId: string, keep?: MeetingIds): Promise<void> {
   const project = await db.project.findUnique({ where: { id: projectId }, select: { ownerId: true } });
   if (!project?.ownerId) return;
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
-    select: { teamsMeetingId: true, zoomMeetingId: true, meetingPlatform: true },
+    select: { calendarEventId: true, teamsMeetingId: true, zoomMeetingId: true },
   });
   if (!booking) return;
+  const { calendarEventId, teamsMeetingId, zoomMeetingId } = booking;
+  const problems: string[] = [];
+  const owners = calendarEventId || teamsMeetingId ? await possibleOwners(projectId, project.ownerId) : [];
 
-  if (booking.teamsMeetingId) {
-    const result = await deleteMeetingEvent(project.ownerId, booking.teamsMeetingId);
-    if ("error" in result) {
-      log("error", "teams", "Failed to delete Teams meeting", {
-        bookingId,
-        teamsMeetingId: booking.teamsMeetingId,
-        error: result.error,
-      });
-      sendIntegrationFailureAlert({
-        projectId,
-        bookingId,
-        failureType: "meeting_delete_failed",
-        detail: `Teams delete failed: ${result.error}`,
-      }).catch(() => {});
+  if (calendarEventId && calendarEventId !== keep?.calendarEventId) {
+    const result = await asOwner(owners, (id) => deleteInvite(id, calendarEventId));
+    if (!("error" in result)) {
+      await db.booking.update({ where: { id: bookingId }, data: { calendarEventId: null } });
+    } else if (result.error === "not_found") {
+      problems.push("The calendar invite wasn't in the project owner's calendar. It may already be deleted. If someone else owned this project before, ask them to check their calendar.");
+    } else {
+      problems.push(`The calendar invite could not be removed, so please delete it from the project owner's calendar. Microsoft said: ${reason(result)}`);
     }
   }
 
-  if (booking.zoomMeetingId) {
+  if (teamsMeetingId && teamsMeetingId !== keep?.teamsMeetingId) {
+    const result = await asOwner(owners, (id) => deleteSeparateMeeting(id, teamsMeetingId));
+    if (!("error" in result) || result.error === "not_found") {
+      await db.booking.update({ where: { id: bookingId }, data: { teamsMeetingId: null } });
+    } else {
+      problems.push(`The Teams meeting could not be removed. Microsoft said: ${reason(result)}`);
+    }
+  }
+
+  if (problems.length > 0) {
+    log("error", "teams", "Failed to remove Teams meeting", { bookingId, calendarEventId, teamsMeetingId, problems });
+    sendIntegrationFailureAlert({
+      projectId,
+      bookingId,
+      failureType: "meeting_delete_failed",
+      detail: problems.join(" "),
+    }).catch(() => {});
+  }
+
+  if (zoomMeetingId && zoomMeetingId !== keep?.zoomMeetingId) {
     try {
       if (zoomPoolConfigured()) {
-        await deleteZoomMeeting(booking.zoomMeetingId);
+        await deleteZoomMeeting(zoomMeetingId);
       }
     } catch (err) {
-      log("error", "zoom", "Failed to delete Zoom meeting", {
-        bookingId,
-        zoomMeetingId: booking.zoomMeetingId,
-        error: String(err),
-      });
+      log("error", "zoom", "Failed to delete Zoom meeting", { bookingId, zoomMeetingId, error: String(err) });
     }
   }
 }
 
 /**
- * Update a booking's live meeting time after a reschedule. The new booking row
- * carries the original meeting ids (see rescheduleBookingTime in bookings.ts),
- * so the same Teams/Zoom meeting is updated in place.
+ * Brings the meeting in line with the booking after it moves or changes
+ * interviewer. A moved booking carries the original meeting ids (see
+ * rescheduleBookingTime), so the same meeting is updated in place.
+ *
+ * Returns the join link if it is not the one people were given before, which
+ * can happen with older Teams bookings: those had one link in the invite and
+ * another in the emails. The link in the invite is the one that is kept.
  */
-export async function updateMeetingTime(
-  projectId: string,
-  bookingId: string,
-  newDateKey: string,
-  newTime: string
-): Promise<void> {
+export async function updateMeeting(projectId: string, bookingId: string): Promise<{ newLink?: string }> {
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: { ownerId: true, timezone: true, durationMinutes: true },
   });
-  if (!project?.ownerId) return;
+  if (!project?.ownerId) return {};
   const booking = await db.booking.findUnique({
     where: { id: bookingId },
     select: {
       id: true,
-      projectId: true,
       adminId: true,
       participantName: true,
       participantEmail: true,
+      dateKey: true,
+      time: true,
       calendarEventId: true,
+      teamsMeetingId: true,
+      teamsJoinUrl: true,
       zoomMeetingId: true,
       meetingPlatform: true,
     },
   });
-  if (!booking) return;
+  if (!booking) return {};
 
   if (booking.meetingPlatform === "zoom" && booking.zoomMeetingId) {
     try {
       if (zoomPoolConfigured()) {
         await updateZoomMeetingTime(
           booking.zoomMeetingId,
-          bookingToUtcISO(newDateKey, newTime, project.timezone),
+          bookingToUtcISO(booking.dateKey, booking.time, project.timezone),
           project.durationMinutes
         );
       }
@@ -488,41 +588,63 @@ export async function updateMeetingTime(
       log("error", "zoom", "Failed to update Zoom meeting time", {
         bookingId,
         zoomMeetingId: booking.zoomMeetingId,
-        newDateKey,
-        newTime,
         error: String(err),
       });
     }
-    return;
+    return {};
   }
+  if (booking.meetingPlatform !== "teams") return {};
 
-  if (booking.meetingPlatform === "teams" && booking.calendarEventId) {
-    const result = await updateMeetingEventTime(project.ownerId, {
-      id: booking.id,
-      projectId: booking.projectId,
-      participantName: booking.participantName,
-      participantEmail: booking.participantEmail,
-      adminId: booking.adminId,
-      dateKey: newDateKey,
-      time: newTime,
-      timezone: project.timezone,
-      durationMinutes: project.durationMinutes,
-      calendarEventId: booking.calendarEventId,
-    });
-    if ("error" in result) {
-      log("error", "teams", "Failed to update Teams meeting time", {
-        bookingId,
-        calendarEventId: booking.calendarEventId,
-        newDateKey,
-        newTime,
-        error: result.error,
-      });
-      sendIntegrationFailureAlert({
-        projectId,
-        bookingId,
-        failureType: "meeting_update_failed",
-        detail: `Teams reschedule failed: ${result.error}`,
-      }).catch(() => {});
+  const alertOwner = (detail: string) => {
+    log("error", "teams", "Teams invite needs checking", { bookingId, calendarEventId: booking.calendarEventId, detail });
+    sendIntegrationFailureAlert({ projectId, bookingId, failureType: "meeting_update_failed", detail }).catch(() => {});
+  };
+
+  const ownerId = project.ownerId;
+  const info = await inviteInfo(project, booking);
+  const owners = await possibleOwners(projectId, ownerId);
+  const eventId = booking.calendarEventId;
+  let result: { calendarEventId?: string; joinUrl?: string } | GraphFailure = eventId
+    ? await asOwner(owners, (id) => updateInvite(id, eventId, info))
+    : { error: "not_found" };
+
+  if ("error" in result && result.error === "not_found") {
+    // There is no invite to change, so send one, unless the booking has just
+    // been cancelled and its invite removed.
+    const current = await db.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+    if (current?.status !== "confirmed") return {};
+    result = await createInvite(ownerId, info);
+    if (eventId && !("error" in result)) {
+      alertOwner("The old calendar invite wasn't in the project owner's calendar, so a new one was sent. If the old one is still in someone's calendar, please delete it.");
     }
   }
+  if ("error" in result) {
+    alertOwner(`The calendar invite could not be updated, so it may be missing or show an old time or interviewer. Microsoft said: ${reason(result)}`);
+    return {};
+  }
+
+  const { joinUrl } = result;
+  await db.booking.update({
+    where: { id: bookingId },
+    data: {
+      ...(result.calendarEventId ? { calendarEventId: result.calendarEventId } : {}),
+      ...(joinUrl ? { teamsJoinUrl: joinUrl } : {}),
+      teamsProvisionStatus: "provisioned",
+      teamsErrorDetail: null,
+    },
+  });
+
+  // Everyone now has the invite's link, so the separate meeting isn't needed.
+  const { teamsMeetingId } = booking;
+  if (joinUrl && teamsMeetingId) {
+    const removed = await asOwner(owners, (id) => deleteSeparateMeeting(id, teamsMeetingId));
+    if (!("error" in removed) || removed.error === "not_found") {
+      await db.booking.update({ where: { id: bookingId }, data: { teamsMeetingId: null } });
+    } else {
+      log("error", "teams", "Failed to remove the separate Teams meeting", { bookingId, teamsMeetingId, error: reason(removed) });
+    }
+  }
+
+  await settleMeeting(projectId, bookingId);
+  return joinUrl && joinUrl !== booking.teamsJoinUrl ? { newLink: joinUrl } : {};
 }

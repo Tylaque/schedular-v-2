@@ -13,8 +13,8 @@ import type { SessionTypeRecord } from "@/lib/data/session-types";
 type Classification = "STANDARD" | "FEEDBACK";
 
 const CLASSIFICATION_OPTIONS: { value: Classification; label: string; hint: string }[] = [
-  { value: "STANDARD", label: "Standard", hint: "Show interviewer name in notifications" },
-  { value: "FEEDBACK", label: "Feedback", hint: "Hide interviewer name in participant notifications" },
+  { value: "STANDARD", label: "Standard", hint: "Participants see the interviewer's name" },
+  { value: "FEEDBACK", label: "Feedback", hint: "Participants don't see the interviewer's name" },
 ];
 
 export default function SessionTypesClient({

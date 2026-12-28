@@ -6,6 +6,8 @@ import { countUpcomingBookings } from "@/lib/data/project-deletion";
 import { timezoneLockedMessage } from "@/lib/timezone";
 
 export type ProjectWithAdmins = {
+  /** The default session type keeps the interviewer's name from participants. Only set by getProjectBySlug. */
+  hidesInterviewer: boolean;
   id: string;
   slug: string;
   name: string;
@@ -72,7 +74,7 @@ function toProjectWithAdmins(row: {
   maxBookingsPerParticipant: number | null;
   lockRescheduleToOriginalAdmin: boolean;
   defaultSessionTypeId: string | null;
-  defaultSessionType?: { id: string; name: string } | null;
+  defaultSessionType?: { id: string; name: string; classification?: "STANDARD" | "FEEDBACK" } | null;
   reminderSchedules?: { id: string; hoursBefore: number; label: string }[];
   deletedAt: Date | null;
   createdAt: Date;
@@ -111,6 +113,7 @@ function toProjectWithAdmins(row: {
     lockRescheduleToOriginalAdmin: row.lockRescheduleToOriginalAdmin,
     defaultSessionTypeId: row.defaultSessionTypeId,
     defaultSessionTypeName: row.defaultSessionType?.name ?? null,
+    hidesInterviewer: row.defaultSessionType?.classification === "FEEDBACK",
     reminderSchedules: row.reminderSchedules ?? [],
     admins: (row.admins ?? []).map((pa) => ({
       id: pa.admin.id,
@@ -159,7 +162,7 @@ export async function getProjectBySlug(slug: string): Promise<ProjectWithAdmins 
       include: {
         admins: { include: { admin: true } },
         owner: { select: { name: true } },
-        defaultSessionType: { select: { id: true, name: true } },
+        defaultSessionType: { select: { id: true, name: true, classification: true } },
         reminderSchedules: { orderBy: { hoursBefore: "desc" }, select: { id: true, hoursBefore: true, label: true } },
       },
   });
@@ -309,6 +312,7 @@ export async function updateProject(
     .concat([...newAdminIds].filter((id) => !oldAdminIds.has(id)));
 
   const beforeSnapshot = {
+    ownerId: existing.ownerId, // whose calendar earlier Teams invites are in
     name: existing.name, company: existing.company, status: existing.status,
     description: existing.description, durationMinutes: existing.durationMinutes,
     dailyStart: existing.dailyStart, dailyEnd: existing.dailyEnd,
@@ -404,6 +408,7 @@ export async function updateProject(
     projectId: row.id,
     beforeState: beforeSnapshot,
     afterState: {
+      ownerId: row.ownerId,
       name: row.name, company: row.company, status: row.status,
       description: row.description, durationMinutes: row.durationMinutes,
       dailyStart: row.dailyStart, dailyEnd: row.dailyEnd,

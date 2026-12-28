@@ -40,6 +40,7 @@ import { sendInvitationsOnActivation } from "@/lib/data/participants";
 import { updateParticipantStatus } from "@/lib/data/participants";
 import { addParticipant, sendParticipantInvitationsForProject, removeParticipant } from "@/lib/data/participants";
 import { reassignBookingAdmin } from "@/lib/data/bookings";
+import { hidesInterviewer } from "@/lib/data/session-types";
 import { recordAudit } from "@/lib/data/audit";
 import {
   createCertification,
@@ -156,8 +157,8 @@ export async function confirmBookingAction(input: {
   sessionTypeId?: string;
   participantTimezone?: string;
 }): Promise<
-  | { ok: true; adminName: string; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" }
+  | { ok: true; adminName: string | null; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" }
 > {
   if (!input.projectId || !isValidBookingParticipant(input.participantName, input.participantEmail)) {
     return { ok: false, reason: "slot_full" };
@@ -194,7 +195,7 @@ export async function confirmBookingAction(input: {
     });
     return {
       ok: true,
-      adminName: result.admin.name,
+      adminName: (await hidesInterviewer(result.booking.id)) ? null : result.admin.name,
       calendarInviteSent: !!booking?.calendarEventId,
       meetingPlatform: booking?.meetingPlatform ?? null,
       zoomJoinUrl: booking?.zoomJoinUrl ?? null,
@@ -444,10 +445,9 @@ export async function claimWaitlistOfferAction(entryId: string, token: string, t
     return { ok: false as const, reason: "offer_expired" as const };
   }
   const result = await claimWaitlistOffer(entryId, verified.expiresAtMs, timezone);
-  if (result.ok) {
-    revalidatePath("/admin/waitlist");
-  }
-  return result;
+  if (!result.ok) return result;
+  revalidatePath("/admin/waitlist");
+  return { ok: true as const }; // no more than the page needs: this names the interviewer
 }
 
 export async function previewAdminUnavailableAction(adminId: string, fromDate: string, toDate: string) {

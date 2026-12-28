@@ -83,8 +83,10 @@ export default function ManageBooking({
     setCancelling(true);
     setMessage(null);
     try {
-      await participantCancelAction(booking.id, manageToken);
-      setMessage({ type: "success", text: "Your booking has been cancelled." });
+      const { cancelled } = await participantCancelAction(booking.id, manageToken);
+      setMessage(cancelled
+        ? { type: "success", text: "Your booking has been cancelled." }
+        : { type: "error", text: "This booking has already been rescheduled or cancelled." });
       router.refresh();
     } catch (err: any) {
       setMessage({ type: "error", text: err?.message ?? "Something went wrong." });

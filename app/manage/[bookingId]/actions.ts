@@ -1,7 +1,8 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { demoRecipientEmail, isDemoProjectId } from "@/lib/demo";
+import { isDemoProjectId } from "@/lib/demo";
+import { renderDemoVisitorEmail } from "@/lib/email-extras";
 import { cancelBooking, rescheduleBookingTime } from "@/lib/data/bookings";
 import { hoursUntilSession } from "@/lib/slotHelpers";
 import { isValidTimeZone } from "@/lib/timezone";
@@ -114,16 +115,14 @@ export async function requestManagePin(
       company_name: booking.project.company ?? "",
       pin,
     };
-    const rendered = renderTemplate(template, ctx);
+    const rendered = isDemoProjectId(booking.projectId) ? renderDemoVisitorEmail(template, ctx) : renderTemplate(template, ctx);
     pinTemplateId = template.id;
     pinSubject = rendered.subject;
     const resend = new Resend(process.env.RESEND_API_KEY ?? "");
     const { error } = await resend.emails.send({
       from: getEmailFrom(),
       replyTo: getEmailReplyTo(),
-      to: isDemoProjectId(booking.projectId)
-        ? demoRecipientEmail("participant", booking.participantEmail)
-        : booking.participantEmail,
+      to: booking.participantEmail,
       subject: rendered.subject,
       html: rendered.bodyHtml,
     });
@@ -195,7 +194,8 @@ export async function verifyManagePin(
   return { verified: true, token: signManageToken(bookingId, booking.participantEmail) };
 }
 
-export async function participantCancelAction(bookingId: string, token?: string) {
+/** `cancelled` is false if the booking was already cancelled or moved, so nothing changed. */
+export async function participantCancelAction(bookingId: string, token?: string): Promise<{ cancelled: boolean }> {
   const hdrs = await headers();
   const ip = getClientIp(hdrs);
   if (!checkRateLimit(`manage-cancel:${ip}`, 5, 15 * 60 * 1000)) {
@@ -205,12 +205,13 @@ export async function participantCancelAction(bookingId: string, token?: string)
   const access = await authorizeManageMutation(bookingId, token);
 
   await assertSelfServiceWindow(bookingId);
-  await cancelBooking(bookingId, { actorType: access.actorType, actorLabel: access.actorLabel });
+  const cancelled = await cancelBooking(bookingId, { actorType: access.actorType, actorLabel: access.actorLabel });
   try {
     revalidatePath(`/manage/${bookingId}`);
   } catch (err) {
     console.error("Failed to revalidate manage page after participant cancel:", err);
   }
+  return { cancelled: cancelled !== null };
 }
 
 /** Remembers the timezone a participant wants their session shown in. The session itself doesn't move. */

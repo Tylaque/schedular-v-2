@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 const { after, beforeEach, test } = require("node:test");
 const { db } = require("../lib/db.ts");
 const { zonedTimeToInstant } = require("../lib/timezone.ts");
-const { provisionMeeting, updateMeetingTime } = require("../lib/data/meetings.ts");
+const { provisionMeeting, updateMeeting } = require("../lib/data/meetings.ts");
 const { rescheduleBookingTime } = require("../lib/data/bookings.ts");
 
 const suffix = randomUUID();
@@ -90,9 +90,9 @@ test("session times are real moments, including when the clocks change", () => {
 test("a new Teams booking sends the right time and length and saves the invite's link", async () => {
   const { project, booking } = await setup();
   await provisionMeeting(project.id, booking.id);
-  const [online, event] = calls;
-  assert.equal(online.body.startDateTime, "2027-06-01T06:00:00.000Z");
-  assert.equal(online.body.endDateTime, "2027-06-01T06:45:00.000Z");
+  assert.equal(calls.length, 1, "one calendar invite, no separate meeting");
+  const [event] = calls;
+  assert.equal(event.path, "events");
   assert.deepEqual(event.body.start, { dateTime: "2027-06-01T06:00:00.000Z", timeZone: "UTC" });
   assert.deepEqual(event.body.end, { dateTime: "2027-06-01T06:45:00.000Z", timeZone: "UTC" });
   const saved = await db.booking.findUnique({ where: { id: booking.id } });
@@ -110,11 +110,11 @@ test("without a calendar invite, the meeting's own link is saved", async () => {
 
 test("moving a session sends the right time and length", async () => {
   const { project, booking } = await setup({ timezone: "Europe/London", durationMinutes: 60 });
-  await db.booking.update({ where: { id: booking.id }, data: { meetingPlatform: "teams", calendarEventId: "event-1" } });
-  await updateMeetingTime(project.id, booking.id, "2027-03-28", "9:00");
-  assert.equal(calls.length, 1);
+  await db.booking.update({ where: { id: booking.id }, data: { meetingPlatform: "teams", calendarEventId: "event-1", dateKey: "2027-03-28", time: "9:00" } });
+  await updateMeeting(project.id, booking.id);
   assert.equal(calls[0].method, "PATCH");
   assert.equal(calls[0].path, "events/event-1");
+  assert.ok(!calls.some((c) => c.method === "POST"), "nothing new is created");
   assert.equal(calls[0].body.start.dateTime, "2027-03-28T08:00:00.000Z");
   assert.equal(calls[0].body.end.dateTime, "2027-03-28T09:00:00.000Z");
 });
@@ -144,6 +144,6 @@ test("rescheduling twice keeps the Teams link and updates Teams each time", asyn
     assert.equal(calls.find((c) => c.method === "PATCH")?.body.start.dateTime, expected);
     const saved = await db.booking.findUnique({ where: { id } });
     assert.equal(saved.teamsJoinUrl, "https://teams.example/invite");
-    assert.equal(saved.teamsMeetingId, "meeting-1");
+    assert.equal(saved.calendarEventId, "event-1");
   }
 });

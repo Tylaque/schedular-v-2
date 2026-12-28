@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
-import { isAdminEligibleForSlot, pickAvailableAdmin } from "@/lib/data/bookings";
+import { isAdminEligibleForSlot, updateMeetingForNewInterviewer } from "@/lib/data/bookings";
 import { isSessionInPast } from "@/lib/slotHelpers";
 
 type OffboardingResult = {
@@ -149,6 +149,7 @@ export async function offboardAdminFromProject(
           beforeState: { adminId: departingAdminId, dateKey: booking.dateKey, time: booking.time },
           afterState: { adminId: pickedAdminId, dateKey: booking.dateKey, time: booking.time },
         });
+        await updateMeetingForNewInterviewer(booking.id);
 
         result.reassigned.push({
           bookingId: booking.id,

@@ -13,3 +13,6 @@ export function sessionFields(session: When, projectZone: string, viewerZone: st
     ...(old ? { old_session_date: formatDay(old.dateKey), old_session_time: formatClock(old.time) } : {}),
   };
 }
+
+/** Used instead of the interviewer's name where a participant must not see it. */
+export const HIDDEN_INTERVIEWER = "your interviewer";

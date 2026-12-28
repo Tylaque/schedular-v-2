@@ -190,7 +190,7 @@ export function sampleContext(category: string, audience: string): Record<string
 
 /** Why a line is optional, in plain words, keyed by the flag that hides it. */
 export const OPTIONAL_LINE_NOTES: Record<string, string> = {
-  is_feedback: "Hidden for feedback sessions",
+  is_feedback: "Hidden from participants in feedback sessions",
   has_meeting_link: "Only while the meeting link is pending",
   no_meeting_link: "Only once the meeting link is ready",
   no_zoom_account: "Only when a Zoom account is used",

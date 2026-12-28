@@ -44,15 +44,35 @@ export function isDemoProjectId(id?: string | null): boolean {
   return id === DEMO_PROJECT_ID;
 }
 
-export function demoRecipientEmail(role: string, actualEmail: string): string {
-  const normalized = actualEmail.toLowerCase();
-  if (normalized.startsWith("notifications+") && normalized.endsWith(`@${DEMO_ADMIN_DOMAIN}`)) {
-    return actualEmail;
-  }
-  if (role === "participant") {
-    return `notifications+participant@${DEMO_ADMIN_DOMAIN}`;
-  }
-  return `notifications+owner@${DEMO_ADMIN_DOMAIN}`;
+// Anyone can type any address into the demo, and it is sent a confirmation.
+const DEMO_LIMIT_MS = 24 * 60 * 60 * 1000;
+const DEMO_BOOKINGS_PER_DAY = 50;
+const DEMO_BOOKINGS_PER_EMAIL = 2;
+
+/** jane+anything@example.com reaches the same inbox as jane@example.com. */
+function inbox(email: string): string {
+  return email.trim().toLowerCase().replace(/\+[^@]*(?=@)/, "");
+}
+
+function recentDemoBookings() {
+  return { action: "booking_created" as const, createdAt: { gte: new Date(Date.now() - DEMO_LIMIT_MS) } };
+}
+
+/**
+ * Whether the demo has had its fill of bookings in the last 24 hours, overall or
+ * from this address. Counts the activity log, which the demo reset keeps for
+ * long enough; the bookings themselves are deleted by it.
+ */
+export async function demoLimitReached(client: Pick<PrismaClient, "auditLog">, email: string): Promise<boolean> {
+  const recent = await client.auditLog.findMany({
+    where: { projectId: DEMO_PROJECT_ID, ...recentDemoBookings() },
+    select: { afterState: true },
+  });
+  const same = recent.filter((r) => {
+    const booked = (r.afterState as { participantEmail?: unknown } | null)?.participantEmail;
+    return typeof booked === "string" && inbox(booked) === inbox(email);
+  });
+  return recent.length >= DEMO_BOOKINGS_PER_DAY || same.length >= DEMO_BOOKINGS_PER_EMAIL;
 }
 
 function pad(n: number): string {
@@ -235,14 +255,14 @@ export async function resetDemoProject(client: PrismaClient) {
     waitlist: await client.waitlistEntry.count({ where: { projectId: project.id } }),
     participants: await client.participant.count({ where: { projectId: project.id } }),
     notificationLogs: await client.notificationLog.count({ where: { projectId: project.id } }),
-    auditLogs: await client.auditLog.count({ where: { projectId: project.id } }),
+    auditLogs: await client.auditLog.count({ where: { projectId: project.id, NOT: recentDemoBookings() } }),
   };
 
   await client.booking.deleteMany({ where: { projectId: project.id } });
   await client.waitlistEntry.deleteMany({ where: { projectId: project.id } });
   await client.participant.deleteMany({ where: { projectId: project.id } });
   await client.notificationLog.deleteMany({ where: { projectId: project.id } });
-  await client.auditLog.deleteMany({ where: { projectId: project.id } });
+  await client.auditLog.deleteMany({ where: { projectId: project.id, NOT: recentDemoBookings() } });
 
   const baseline = await ensureDemoBaseline(client);
 

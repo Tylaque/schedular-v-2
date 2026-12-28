@@ -85,7 +85,7 @@ export default function ProjectForm({
   certifications?: { id: string; name: string; description: string }[];
   initialRequirements?: string[];
   certificationsByAdmin?: Record<string, string[]>;
-  sessionTypes?: { id: string; name: string }[];
+  sessionTypes?: { id: string; name: string; classification: "STANDARD" | "FEEDBACK" }[];
   upcomingSessions?: number;
 }) {
   const router = useRouter();
@@ -189,6 +189,8 @@ export default function ProjectForm({
     flagged: number;
     flaggedBookings: { bookingId: string; reason: string }[];
   } | null>(null);
+
+  const hidesInterviewer = sessionTypes.find((st) => st.id === data.defaultSessionTypeId)?.classification === "FEEDBACK";
 
   function update<K extends keyof FormData>(key: K, value: FormData[K]) {
     setData((prev) => ({ ...prev, [key]: value }));
@@ -766,6 +768,13 @@ export default function ProjectForm({
             <option key={st.id} value={st.id}>{st.name}</option>
           ))}
         </select>
+        {hidesInterviewer && (
+          <p role="status" className="text-xs text-gray-700 mt-3 dark:text-gray-200">
+            {data.assignmentMode === "PARTICIPANT_CHOICE"
+              ? "With this type, participants don't see the interviewer's name. They can't choose one either, so one is assigned automatically."
+              : "With this type, participants don't see the interviewer's name."}
+          </p>
+        )}
       </div>
 
       {/* Required certifications */}
