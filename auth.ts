@@ -3,7 +3,7 @@ import AzureAD from "next-auth/providers/azure-ad";
 import Credentials from "next-auth/providers/credentials";
 import { checkRateLimitForIpAndAccount, getClientIp } from "@/lib/rate-limit";
 import { headers } from "next/headers";
-import { azureTenantIssuer, requireAzureTenantId } from "@/lib/azure-tenant";
+import { AZURE_SCOPES, azureTenantIssuer, requireAzureTenantId } from "@/lib/azure-tenant";
 
 const CONSUMER_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad";
 const AZURE_AD_TENANT_ID = requireAzureTenantId(process.env.AZURE_AD_TENANT_ID);
@@ -104,7 +104,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       issuer: azureTenantIssuer(AZURE_AD_TENANT_ID),
       authorization: {
         params: {
-          scope: "openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/OnlineMeetings.ReadWrite",
+          scope: AZURE_SCOPES,
         },
       },
       // Email matching is used only by linkAzureAdminAccount for the first
