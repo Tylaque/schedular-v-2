@@ -7,7 +7,8 @@ import { stripHtml } from "@/lib/html-to-text";
 import { createBooking } from "@/lib/data/bookings";
 import { log } from "@/lib/log";
 import { sendIntegrationFailureAlert } from "@/lib/data/monitoring-alerts";
-import { isLiveProject } from "@/lib/data/project-deletion";
+import { bookingRefusal } from "@/lib/data/project-deletion";
+import type { BookingRefusal } from "@/lib/data/project-deletion";
 import type { Prisma } from "@prisma/client";
 import { signWaitlistClaimToken } from "@/lib/waitlist-claim-token";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
@@ -18,8 +19,9 @@ export async function joinWaitlist(input: {
   email: string;
   dateKey?: string;
   time?: string;
-}): Promise<{ id: string } | null> {
-  if (!(await isLiveProject(input.projectId))) return null;
+}): Promise<{ ok: true; id: string } | { ok: false; reason: BookingRefusal }> {
+  const refusal = await bookingRefusal(input.projectId);
+  if (refusal) return { ok: false, reason: refusal };
 
   const entry = await db.waitlistEntry.create({
     data: {
@@ -58,13 +60,13 @@ export async function joinWaitlist(input: {
     afterState: { name: input.name, email: input.email, dateKey: input.dateKey, time: input.time },
   }).catch(() => {});
 
-  return entry;
+  return { ok: true, id: entry.id };
 }
 
 export async function getWaitlistEntry(entryId: string) {
   return db.waitlistEntry.findUnique({
     where: { id: entryId },
-    include: { project: { select: { name: true, company: true, durationMinutes: true, deletedAt: true } } },
+    include: { project: { select: { name: true, company: true, durationMinutes: true, status: true, deletedAt: true } } },
   });
 }
 
@@ -120,7 +122,8 @@ export async function offerNextWaitlistEntry(
   dateKey: string,
   time: string
 ) {
-  if (!(await isLiveProject(projectId))) return null;
+  // Nobody could claim the offer, so people keep their place in the queue.
+  if (await bookingRefusal(projectId)) return null;
 
   const exactMatch = await db.waitlistEntry.findFirst({
     where: { projectId, dateKey, time, status: "waiting" },
@@ -304,6 +307,8 @@ export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: numb
   } else if (result.reason === "slot_full") {
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "expired" } });
   } else {
+    // Includes a project that isn't taking bookings: the offer stays open, so it
+    // works again if the project is reactivated before it expires.
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "offered" } });
   }
 

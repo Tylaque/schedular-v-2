@@ -5,7 +5,7 @@ import { getActiveTemplate, getActiveTemplateByAudience, renderTemplate } from "
 import { logNotification } from "@/lib/data/notifications";
 import { provisionMeeting, removeMeeting, updateMeetingTime } from "@/lib/data/meetings";
 import { isAdminAvailableForSlot } from "@/lib/data/availability-ranges";
-import { lockLiveProject } from "@/lib/data/project-deletion";
+import { bookingRefusal, lockLiveProject } from "@/lib/data/project-deletion";
 import { isAdminCertifiedForProject } from "@/lib/data/certifications";
 import { timesOverlap } from "@/lib/timeOverlap";
 import { hoursUntilSession } from "@/lib/slotHelpers";
@@ -491,7 +491,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" };
 type BookingResult = BookingOk | BookingErr;
 
 export async function createBooking(input: {
@@ -525,6 +525,9 @@ export async function createBooking(input: {
         if (!(await lockLiveProject(tx, input.projectId))) {
           return { ok: false as const, reason: "project_unavailable" as const };
         }
+        // Read after the lock, so a project paused a moment ago is refused too.
+        const refusal = await bookingRefusal(input.projectId, tx);
+        if (refusal) return { ok: false as const, reason: refusal };
 
         const project = await tx.project.findUnique({
           where: { id: input.projectId },

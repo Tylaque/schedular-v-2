@@ -3,6 +3,7 @@ import { getProjectBySlug } from "@/lib/data/projects";
 import { getConsolidatedAvailability } from "@/lib/data/availability";
 import { getSlotAdminMap } from "@/lib/data/bookings";
 import { isProjectDeleted } from "@/lib/data/project-deletion";
+import { isTakingBookings } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
 
@@ -16,6 +17,7 @@ export default async function BookPage({
   const { project: slug } = await params;
   const project = await getProjectBySlug(slug);
   if (!project) return (await isProjectDeleted(slug)) ? <ProjectUnavailable /> : notFound();
+  if (!isTakingBookings(project)) return <ProjectUnavailable notTakingBookings />;
 
   const availability = await getConsolidatedAvailability(project.id);
 

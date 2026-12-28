@@ -13,7 +13,8 @@ import {
   updateProject as dataUpdateProject,
 } from "@/lib/data/projects";
 import { canManageProject, requireActiveSession, requireRole, requireProjectAccess, requireBookingAccess, type AuthorizationActor } from "@/lib/authz";
-import { deleteProject, previewProjectDeletion, restoreProject } from "@/lib/data/project-deletion";
+import { bookingRefusal, deleteProject, previewProjectDeletion, restoreProject } from "@/lib/data/project-deletion";
+import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
 import { logoInitialsError } from "@/lib/logo-initials";
 import { setAdminAvailabilityBulk } from "@/lib/data/availability";
 import { createBooking, cancelBooking } from "@/lib/data/bookings";
@@ -152,7 +153,7 @@ export async function confirmBookingAction(input: {
   sessionTypeId?: string;
 }): Promise<
   | { ok: true; adminName: string; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" }
 > {
   if (!input.projectId || !isValidBookingParticipant(input.participantName, input.participantEmail)) {
     return { ok: false, reason: "slot_full" };
@@ -415,8 +416,8 @@ export async function joinWaitlistAction(input: {
     throw new Error("Too many requests. Please try again later.");
   }
 
-  const entry = await joinWaitlist(input);
-  if (!entry) return { ok: false as const, reason: "project_unavailable" as const };
+  const joined = await joinWaitlist(input);
+  if (!joined.ok) return joined;
   revalidatePath(`/book/${input.projectId}`);
   return { ok: true as const };
 }
@@ -676,6 +677,9 @@ export async function sendInvitesNowAction(
   if (!actor || !("id" in actor)) return { ok: false, reason: "unauthorized" };
   const access = await requireProjectAccess(actor, projectId, () => null);
   if (!access || !("id" in access)) return { ok: false, reason: "unauthorized" };
+  if ((await bookingRefusal(projectId)) === "project_not_accepting") {
+    return { ok: false, reason: `${NOT_TAKING_BOOKINGS}, so no invitations were sent. They will be sent when you make the project active.` };
+  }
   try {
     const result = await sendParticipantInvitationsForProject(projectId, participantIds);
     const project = await db.project.findUnique({ where: { id: projectId }, select: { slug: true } });
