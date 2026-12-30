@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { isDemoProjectId } from "@/lib/demo";
 import { renderDemoVisitorEmail } from "@/lib/email-extras";
 import { cancelBooking, rescheduleBookingTime } from "@/lib/data/bookings";
+import { agreeToTerms } from "@/lib/data/consent";
+import { setRecordingPermission } from "@/lib/data/recording";
 import { hoursUntilSession } from "@/lib/slotHelpers";
 import { isValidTimeZone } from "@/lib/timezone";
 import { revalidatePath } from "next/cache";
@@ -225,6 +227,30 @@ export async function saveParticipantTimezoneAction(bookingId: string, timezone:
   if (access.actorType !== "participant") return { ok: false };
   await db.booking.update({ where: { id: bookingId }, data: { participantTimezone: timezone } });
   return { ok: true };
+}
+
+type AnswerResult = { ok: true } | { ok: false; reason: "expired" | "rate_limited" | "wording_changed" | "changed" };
+
+/** Only the participant can answer, using the link they opened with the code from their email. */
+async function answerRefused(bookingId: string, token: string): Promise<"expired" | "rate_limited" | null> {
+  const access = token ? await authorizeManageMutation(bookingId, token).catch(() => null) : null;
+  if (access?.actorType !== "participant") return "expired";
+  return checkRateLimit(`manage-answer:${bookingId}`, 20, 15 * 60 * 1000) ? null : "rate_limited";
+}
+
+export async function agreeToTermsAction(bookingId: string, termsId: string, token: string): Promise<AnswerResult> {
+  const refused = await answerRefused(bookingId, token);
+  if (refused) return { ok: false, reason: refused };
+  return agreeToTerms(bookingId, String(termsId));
+}
+
+/** Works at any time, including after the session. */
+export async function setRecordingPermissionAction(
+  bookingId: string, allow: boolean, textId: string | undefined, token: string
+): Promise<AnswerResult> {
+  const refused = await answerRefused(bookingId, token);
+  if (refused) return { ok: false, reason: refused };
+  return setRecordingPermission(bookingId, allow === true, textId);
 }
 
 export async function participantRescheduleAction(

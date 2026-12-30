@@ -24,6 +24,8 @@ import { PlatformChip } from "@/components/shared/PlatformChip";
 import type { PlatformKey } from "@/components/shared/PlatformChip";
 import StatCard from "@/components/shared/StatCard";
 import DashboardSkeleton from "@/components/DashboardSkeleton";
+import SessionConsentChips from "@/components/SessionConsentChips";
+import type { SessionConsent } from "@/lib/consent";
 
 type Session = {
   id: string;
@@ -33,6 +35,7 @@ type Session = {
   projectName: string;
   participantName: string;
   meetingPlatform: PlatformKey | null;
+  consent?: SessionConsent;
 };
 
 type DashboardData = {
@@ -245,6 +248,7 @@ export default function MyDashboardClient({ adminId }: { adminId: string }) {
                     showStatus={false}
                   />
                 )}
+                {s.consent && <div className="w-full empty:hidden"><SessionConsentChips consent={s.consent} status={s.status} /></div>}
               </div>
             ))}
           </div>
@@ -336,6 +340,7 @@ export default function MyDashboardClient({ adminId }: { adminId: string }) {
                     showStatus={false}
                   />
                 )}
+                {s.consent && <div className="w-full empty:hidden"><SessionConsentChips consent={s.consent} status={s.status} /></div>}
               </div>
             ))}
           </div>

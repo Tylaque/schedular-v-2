@@ -2,8 +2,10 @@ import { escapeHtml, renderTemplate } from "@/lib/template-utils";
 
 /** Adds a paragraph to a finished email: at the very end, or just above the sign-off. */
 export function addParagraph(bodyHtml: string, paragraph: string, where: "end" | "above sign-off"): string {
-  const at = where === "end" ? bodyHtml.trimEnd().match(/(<\/div>)?$/)!.index! : bodyHtml.lastIndexOf("<p");
-  return at < 0 ? bodyHtml + paragraph : bodyHtml.slice(0, at) + paragraph + bodyHtml.slice(at);
+  const signOff = bodyHtml.lastIndexOf("<p");
+  // With only one paragraph there's no sign-off, and going above it would come before the message.
+  const at = where === "end" || signOff === bodyHtml.indexOf("<p") ? bodyHtml.trimEnd().match(/(<\/div>)?$/)!.index! : signOff;
+  return bodyHtml.slice(0, at) + paragraph + bodyHtml.slice(at);
 }
 
 /** The join link as a paragraph, for emails whose template doesn't show it. */

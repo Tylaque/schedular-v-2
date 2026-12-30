@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
-import { Bold, CalendarPlus, Eye, Italic, Link2, List, MousePointerClick, PencilLine, Plus } from "lucide-react";
+import { Bold, CalendarPlus, Eye, Heading, Italic, Link2, List, MousePointerClick, PencilLine, Plus } from "lucide-react";
 import { LINK_STYLE, type DocNode } from "@/lib/email-document";
 import type { EmailField } from "@/lib/email-fields";
 import { buttonNode } from "@/lib/email-starters";
@@ -41,16 +41,22 @@ function normaliseAddress(value: string): string | null {
   }
 }
 
-export default function Toolbar({ editor, fields, linkFields, labelFor, card, target, onInsertField, preview, onPreview }: {
+const nothing = () => {};
+
+export default function Toolbar({
+  editor, plain = false, fields = [], linkFields = [], labelFor = String, card = null, target = "message", onInsertField = nothing, preview = false, onPreview = nothing,
+}: {
   editor: Editor | null;
-  fields: EmailField[];
-  linkFields: string[];
-  labelFor: (key: string) => string;
-  card: DocNode | null;
-  target: "subject" | "message";
-  onInsertField: (key: string) => void;
-  preview: boolean;
-  onPreview: () => void;
+  /** Ordinary text rather than an email: headings, but no fields, buttons or preview. */
+  plain?: boolean;
+  fields?: EmailField[];
+  linkFields?: string[];
+  labelFor?: (key: string) => string;
+  card?: DocNode | null;
+  target?: "subject" | "message";
+  onInsertField?: (key: string) => void;
+  preview?: boolean;
+  onPreview?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -67,6 +73,7 @@ export default function Toolbar({ editor, fields, linkFields, labelFor, card, ta
         bold: editor.isActive("bold"),
         italic: editor.isActive("italic"),
         list: editor.isActive("bulletList"),
+        heading: editor.isActive("heading"),
         link: editor.isActive("link"),
         inCard: editor.isActive("detailsCard"),
         buttonAt: node?.type.name === "emailButton" ? selection.from : null,
@@ -139,10 +146,11 @@ export default function Toolbar({ editor, fields, linkFields, labelFor, card, ta
       <div role="toolbar" aria-label="Formatting" className="flex flex-wrap items-center gap-1 px-2 py-2">
         <Tool label="Bold" active={state?.bold} disabled={off} onClick={() => editor!.chain().focus().toggleMark("bold").run()}><Bold className="h-4 w-4" /></Tool>
         <Tool label="Italic" active={state?.italic} disabled={off} onClick={() => editor!.chain().focus().toggleMark("italic").run()}><Italic className="h-4 w-4" /></Tool>
+        {plain && <Tool label="Heading" active={state?.heading} disabled={off || state?.list} onClick={() => editor!.chain().focus().toggleNode("heading", "paragraph").run()}><Heading className="h-4 w-4" /></Tool>}
         <Tool label="Bulleted list" active={state?.list} disabled={off || state?.inCard} onClick={() => editor!.chain().focus().toggleList("bulletList", "listItem").run()}><List className="h-4 w-4" /></Tool>
         <Tool label="Link" text active={state?.link} disabled={off} onClick={openLink}><Link2 className="h-4 w-4" /></Tool>
-        <Tool label="Button" text disabled={off} onClick={() => setPanel({ kind: "button", editing: false, askText: true, text: "", href: "" })}><MousePointerClick className="h-4 w-4" /></Tool>
-        <div ref={menuRef} className="relative">
+        {!plain && <Tool label="Button" text disabled={off} onClick={() => setPanel({ kind: "button", editing: false, askText: true, text: "", href: "" })}><MousePointerClick className="h-4 w-4" /></Tool>}
+        {!plain && <div ref={menuRef} className="relative">
           <Tool label="Insert field" text active={menuOpen} disabled={off} onClick={() => { setQuery(""); setMenuOpen(!menuOpen); }}><Plus className="h-4 w-4" /></Tool>
           {menuOpen && !off && (
             <div className={`absolute left-0 top-full z-40 mt-1 ${MENU_CLASS}`} onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false); }}>
@@ -164,7 +172,7 @@ export default function Toolbar({ editor, fields, linkFields, labelFor, card, ta
               <FieldList fields={matchFields(fields, query)} onPick={(f) => { onInsertField(f.key); setMenuOpen(false); }} />
             </div>
           )}
-        </div>
+        </div>}
         {card && (
           <Tool
             label={state?.inCard ? "Remove session details" : "Session details"}
@@ -175,7 +183,7 @@ export default function Toolbar({ editor, fields, linkFields, labelFor, card, ta
             <CalendarPlus className="h-4 w-4" />
           </Tool>
         )}
-        <button
+        {!plain && <button
           type="button"
           aria-pressed={preview}
           onClick={() => { setPanel(null); setMenuOpen(false); onPreview(); }}
@@ -183,7 +191,7 @@ export default function Toolbar({ editor, fields, linkFields, labelFor, card, ta
         >
           {preview ? <PencilLine className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           {preview ? "Back to editing" : "Preview"}
-        </button>
+        </button>}
       </div>
       {panel && !off && (
         <LinkPanel

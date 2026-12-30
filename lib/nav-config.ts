@@ -51,6 +51,7 @@ export const NAV_CONFIG: NavSection[] = [
     { label: "Team", href: "/admin/team", roles: ["super_admin", "org_owner"], icon: "Users" },
     { label: "Certifications", href: "/admin/certifications", roles: ["org_owner"], icon: "BadgeCheck" },
     { label: "Session Types", href: "/admin/session-types", roles: ["org_owner"], icon: "Tag" },
+    { label: "Privacy Notice", href: "/admin/privacy-notice", roles: ["org_owner"], icon: "ScrollText" },
     { label: "Zoom Pool", href: "/admin/zoom-pool", roles: ["super_admin", "org_owner"], icon: "Video" },
     { label: "Templates", href: "/admin/templates", roles: ["super_admin", "org_owner"], icon: "Mail" },
   ]},

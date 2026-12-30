@@ -21,12 +21,16 @@ import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction
 import { NAME_HAS_ADDRESS, nameHasAddress } from "@/lib/participant-name";
 import { NOT_TAKING_BOOKINGS, type bookingPageProject } from "@/lib/project-booking";
 import { TimeSlotList } from "@/components/SlotPicker";
+import { ConsentFields, PrivacyLine, useConsent } from "@/components/ConsentFields";
+import type { ConsentForm, ConsentRefusal } from "@/lib/consent";
 
 type Step = "calendar" | "admin" | "details" | "confirmed";
 type BookingState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" | "busy" };
+
+const isConsentRefusal = (reason: string): reason is ConsentRefusal => reason === "terms_required" || reason === "wording_changed";
 
 // Picking another time wouldn't help with these, so the form stays as it is.
 const KEEPS_FORM: string[] = ["rate_limited", "demo_limit_reached", "email_limit_reached", "check_details", "name_has_address", "busy"];
@@ -56,6 +60,7 @@ export default function BookingFlow({
   prefillEmail,
   participantId,
   isDemo = false,
+  consentForm,
 }: {
   project: ReturnType<typeof bookingPageProject>;
   availability: Record<string, string[]>;
@@ -64,6 +69,7 @@ export default function BookingFlow({
   prefillEmail?: string;
   participantId?: string;
   isDemo?: boolean;
+  consentForm: ConsentForm;
 }) {
   const router = useRouter();
   const today = useMemo(() => new Date(), []);
@@ -93,6 +99,8 @@ export default function BookingFlow({
   const [emailPromptEmail, setEmailPromptEmail] = useState("");
   const [atLimit, setAtLimit] = useState(false);
   const alertRef = useRef<HTMLDivElement>(null);
+  const consent = useConsent(consentForm, email);
+  const wlConsent = useConsent(consentForm, wlEmail);
 
   // router.refresh() brings the times that are free now.
   useEffect(() => setAvailabilityState(availability), [availability]);
@@ -137,6 +145,7 @@ export default function BookingFlow({
       document.getElementById("booking-name")?.focus();
       return;
     }
+    if (consent.incomplete()) return;
     setBookingState({ status: "loading" });
     const result = await confirmBookingAction({
       projectId: project.id,
@@ -147,6 +156,7 @@ export default function BookingFlow({
       participantEmail: email,
       participantId,
       adminId: selectedAdminId ?? undefined,
+      consent: consent.answers(),
     });
     if (result.ok) {
       setConfirmedAdminName(result.adminName);
@@ -157,6 +167,10 @@ export default function BookingFlow({
       setCalendarInviteSent(result.calendarInviteSent);
       setStep("confirmed");
       setBookingState({ status: "idle" });
+    } else if (isConsentRefusal(result.reason)) {
+      setBookingState({ status: "idle" });
+      consent.refuse(result.reason);
+      router.refresh(); // brings the wording that applies now
     } else {
       setBookingState({ status: "error", reason: result.reason });
       if (KEEPS_FORM.includes(result.reason)) return;
@@ -178,10 +192,11 @@ export default function BookingFlow({
         setSelectedAdminId(null);
         setName("");
         setEmail("");
+        consent.reset();
         setBookingState({ status: "idle" });
       }, 2500);
     }
-  }, [selectedSlot, zone, name, email, project.id, router, participantId, selectedAdminId]);
+  }, [selectedSlot, zone, name, email, project.id, router, participantId, selectedAdminId, consent]);
 
   // Only Teams bookings get a calendar invite, and a link may not exist yet.
   const onTheirWay = calendarInviteSent
@@ -196,6 +211,7 @@ export default function BookingFlow({
     setSelectedSlot(null);
     setName("");
     setEmail("");
+    consent.reset();
     setSelectedAdminId(null);
     setConfirmedAdminName(null);
     setConfirmedMeetingPlatform(null);
@@ -394,13 +410,17 @@ export default function BookingFlow({
                               placeholder="Your email"
                               className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
                             />
+                            <ConsentFields consent={wlConsent} waitlist />
+                            <PrivacyLine notice={consentForm.privacy} />
                             <button
                               disabled={!wlName || !wlEmail || wlLoading}
                               onClick={async () => {
+                                if (wlConsent.incomplete()) return;
                                 setWlLoading(true);
-                                const joined = await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDay!, timezone: zone });
+                                const joined = await joinWaitlistAction({ projectId: project.id, name: wlName, email: wlEmail, dateKey: selectedDay!, timezone: zone, consent: wlConsent.answers() });
                                 setWlLoading(false);
                                 if (joined.ok) setWlSubmitted(true);
+                                else if (isConsentRefusal(joined.reason)) { wlConsent.refuse(joined.reason); router.refresh(); }
                                 else setBookingState({ status: "error", reason: joined.reason });
                               }}
                               className="w-full text-sm bg-gray-800 hover:bg-gray-900 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white font-semibold rounded-lg py-2"
@@ -507,10 +527,14 @@ export default function BookingFlow({
                         className="w-full mt-1 text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800"
                       />
                     </div>
+                    <div className="mt-1 flex flex-col gap-3 empty:hidden">
+                      <ConsentFields consent={consent} />
+                      <PrivacyLine notice={consentForm.privacy} />
+                    </div>
                     <button
                       disabled={!name || !email || bookingState.status === "loading"}
                       onClick={handleConfirm}
-                      className="mt-2 w-full bg-brand-500 disabled:bg-gray-300 dark:disabled:bg-gray-700 hover:bg-brand-600 text-white text-sm font-semibold rounded-lg py-2.5 flex items-center justify-center gap-2"
+                      className="mt-1 w-full bg-brand-500 disabled:bg-gray-300 dark:disabled:bg-gray-700 hover:bg-brand-600 text-white text-sm font-semibold rounded-lg py-2.5 flex items-center justify-center gap-2"
                     >
                       {bookingState.status === "loading" ? (
                         <><Loader2 className="w-4 h-4 animate-spin" /> Confirming...</>

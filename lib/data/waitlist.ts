@@ -14,6 +14,8 @@ import { signWaitlistClaimToken } from "@/lib/waitlist-claim-token";
 import { sessionFields } from "@/lib/session-email";
 import { isValidTimeZone, ownZone } from "@/lib/timezone";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
+import { checkAnswers, saveRecords } from "@/lib/data/consent";
+import type { ConsentAnswers, ConsentRefusal } from "@/lib/consent";
 
 export async function joinWaitlist(input: {
   projectId: string;
@@ -22,21 +24,35 @@ export async function joinWaitlist(input: {
   dateKey?: string;
   time?: string;
   timezone?: string;
-}): Promise<{ ok: true; id: string } | { ok: false; reason: BookingRefusal }> {
+  consent?: ConsentAnswers;
+}, { askedBy = "participant" }: { askedBy?: "participant" | "team" } = {}): Promise<{ ok: true; id: string } | { ok: false; reason: BookingRefusal | ConsentRefusal }> {
   const refusal = await bookingRefusal(input.projectId);
   if (refusal) return { ok: false, reason: refusal };
 
-  const entry = await db.waitlistEntry.create({
-    data: {
-      projectId: input.projectId,
-      name: input.name,
-      email: input.email,
-      dateKey: input.dateKey ?? null,
-      time: input.time ?? null,
-      timezone: input.timezone && isValidTimeZone(input.timezone) ? input.timezone : null,
-      status: "waiting",
-    },
+  const created = await db.$transaction(async (tx) => {
+    // Recording is asked when they take a place. So are the terms, if the team added them.
+    const consent = await checkAnswers(tx, {
+      projectId: input.projectId, email: input.email, answers: input.consent, askedBy, known: false, termsOnly: true,
+    });
+    if ("refused" in consent) return consent;
+    const entry = await tx.waitlistEntry.create({
+      data: {
+        projectId: input.projectId,
+        name: input.name,
+        email: input.email,
+        dateKey: input.dateKey ?? null,
+        time: input.time ?? null,
+        timezone: input.timezone && isValidTimeZone(input.timezone) ? input.timezone : null,
+        status: "waiting",
+      },
+    });
+    await saveRecords(tx, {
+      projectId: input.projectId, waitlistEntryId: entry.id, name: input.name, email: input.email, source: "waitlist",
+    }, consent.records);
+    return entry;
   });
+  if ("refused" in created) return { ok: false, reason: created.refused };
+  const entry = created;
 
   await db.participant.upsert({
     where: {
@@ -248,7 +264,10 @@ export async function offerNextWaitlistEntry(
   return updated;
 }
 
-export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: number, timezone?: string) {
+export async function claimWaitlistOffer(
+  entryId: string, tokenExpiresAtMs: number, timezone?: string,
+  { consent, askedBy }: { consent?: ConsentAnswers; askedBy?: "participant" | "team" } = {},
+) {
   const now = new Date();
   let entry;
   try {
@@ -291,7 +310,8 @@ export async function claimWaitlistOffer(entryId: string, tokenExpiresAtMs: numb
       participantName: entry.name,
       participantEmail: entry.email,
       participantTimezone: timezone && isValidTimeZone(timezone) ? timezone : entry.timezone,
-    }, { noEmailLimit: true });
+      consent,
+    }, { noEmailLimit: true, askedBy, source: "waitlist_claim" });
   } catch (error) {
     await db.waitlistEntry.updateMany({ where: { id: entryId, status: "claimed", claimedBookingId: null }, data: { status: "offered" } });
     throw error;

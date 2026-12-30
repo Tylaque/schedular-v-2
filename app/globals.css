@@ -250,6 +250,15 @@ body {
 .email-page [data-email-button] { cursor: pointer; }
 .email-page [data-divider] { padding: 4px 0; }
 .email-page .ProseMirror-selectednode { outline: 2px solid #4338ca; outline-offset: 4px; border-radius: 8px; }
+.text-page .ProseMirror { min-height: 140px; max-width: none; font-size: 14px; overflow-wrap: anywhere; }
+
+/* Terms and privacy wording, as people booking read it. */
+.consent-text { overflow-wrap: anywhere; }
+.consent-text > * + * { margin-top: 0.625rem; }
+.consent-text h3 { font-weight: 700; }
+.consent-text ul { list-style: disc; padding-left: 1.25rem; }
+.consent-text a { text-decoration: underline; }
+
 .email-page [data-note]::after {
   content: attr(data-note);
   margin-left: 8px;

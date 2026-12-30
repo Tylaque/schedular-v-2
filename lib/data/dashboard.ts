@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { getSessionConsent } from "@/lib/data/consent";
+import type { SessionConsent } from "@/lib/consent";
 import { isSessionInPast } from "@/lib/slotHelpers";
 import { completePastConfirmedBookings, getBookingDisplayStatus } from "@/lib/data/booking-completion";
 import { bookingDateWindow, countRangeSlots } from "@/lib/data/availability";
@@ -230,6 +232,8 @@ export async function getProjectProgress(ownerId?: string): Promise<ProjectProgr
   });
 }
 
+const hasConsent = (status: string) => status === "confirmed" || status === "completed";
+
 type AdminDashboardBooking = {
   id: string;
   dateKey: string;
@@ -241,6 +245,8 @@ type AdminDashboardBooking = {
   meetingPlatform: "zoom" | "teams" | null;
   /** The date and time in this person's own timezone, ready to show. */
   when: string;
+  /** Whether they can record, and whether the terms are agreed. */
+  consent?: SessionConsent;
 };
 
 export async function getAdminDashboardData(
@@ -301,7 +307,9 @@ export async function getAdminDashboardData(
   const startOf = (b: (typeof myBookings)[number]) => sessionStartMs(b.dateKey, b.time, b.project.timezone);
   myBookings.sort((a, b) => startOf(a) - startOf(b));
 
+  const consent = await getSessionConsent(myBookings.filter((b) => hasConsent(b.status)).map((b) => b.id));
   const sessions: AdminDashboardBooking[] = myBookings.map((b) => ({
+    consent: consent.get(b.id),
     id: b.id,
     dateKey: b.dateKey,
     time: b.time,
@@ -402,7 +410,9 @@ export async function getCalendarEvents(filters: CalendarFilters) {
     orderBy: [{ dateKey: "asc" }, { time: "asc" }],
   });
 
+  const consent = await getSessionConsent(bookings.filter((b) => hasConsent(b.status)).map((b) => b.id));
   return bookings.map((b) => ({
+    consent: consent.get(b.id),
     id: b.id,
     dateKey: b.dateKey,
     time: b.time,
