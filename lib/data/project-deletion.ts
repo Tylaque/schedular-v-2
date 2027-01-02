@@ -56,12 +56,13 @@ export async function bookingRefusal(
 /** Confirmed bookings that have not finished yet, including one in progress. */
 export async function countUpcomingBookings(
   client: Prisma.TransactionClient,
-  project: { id: string; timezone: string; durationMinutes: number }
+  project: { id: string; timezone: string; durationMinutes: number },
+  only: Prisma.BookingWhereInput = {}
 ): Promise<number> {
   // Two days back safely covers every timezone and sessions running past midnight.
   const from = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
   const bookings = await client.booking.findMany({
-    where: { projectId: project.id, status: "confirmed", dateKey: { gte: from } },
+    where: { ...only, projectId: project.id, status: "confirmed", dateKey: { gte: from } },
     select: { dateKey: true, time: true },
   });
   return bookings.filter(

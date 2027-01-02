@@ -37,7 +37,10 @@ import {
   softDeleteSessionType as dataSoftDeleteSessionType,
   reactivateSessionType as dataReactivateSessionType,
   ensureSeedSessionTypes,
+  saveSessionTypeDefaults,
+  sessionTypeUse,
 } from "@/lib/data/session-types";
+import type { DefaultsErrors, SessionTypeDefaults } from "@/lib/session-type-defaults";
 import { sendInvitationsOnActivation } from "@/lib/data/participants";
 import { updateParticipantStatus } from "@/lib/data/participants";
 import { addParticipant, sendParticipantInvitationsForProject, removeParticipant } from "@/lib/data/participants";
@@ -122,10 +125,10 @@ export async function createProjectAction(formData: {
   logo?: LogoChange;
 }) {
   const actor = await activeActorForRoles(["org_owner", "super_admin"]);
-  if (!actor) return;
+  if (!actor) return { ok: false as const, reason: "unauthorized" };
 
-  if (formData.durationMinutes < 5 || formData.durationMinutes > 480) return;
-  if (formData.availabilityPeriodDays < 1 || formData.availabilityPeriodDays > 365) return;
+  if (formData.durationMinutes < 5 || formData.durationMinutes > 480) return { ok: false as const, reason: "Duration must be 5–480 minutes." };
+  if (formData.availabilityPeriodDays < 1 || formData.availabilityPeriodDays > 365) return { ok: false as const, reason: "Availability period must be 1–365 days." };
   const initialsError = logoInitialsError(formData.branding.logoInitial);
   if (initialsError) return { ok: false as const, reason: initialsError };
   if (!isValidTimeZone(formData.timezone)) return { ok: false as const, reason: TIMEZONE_ERROR };
@@ -134,14 +137,17 @@ export async function createProjectAction(formData: {
   const logo = await readLogo(formData.logo);
   if (typeof logo === "string") return { ok: false as const, reason: logo };
 
+  // One deleted while the form was open is left out, as it would be from a saved project.
+  const certificationIds = (await db.certification.findMany({ where: { id: { in: formData.certificationIds ?? [] } }, select: { id: true } })).map((c) => c.id);
+
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId ?? actor.id : actor.id;
   const created = await dataCreateProject({ ...formData, ownerId: effectiveOwnerId });
   if (formData.consent) await saveConsentSettings(created.id, formData.consent, await namedActor(actor));
   if (logo) await saveProjectLogo(created.id, logo, await namedActor(actor));
-  if (formData.certificationIds && formData.certificationIds.length > 0) {
+  if (certificationIds.length > 0) {
     await setProjectCertificationRequirements({
       projectId: created.id,
-      certificationIds: [...new Set(formData.certificationIds)],
+      certificationIds,
       actor: {
         actorId: actor.id,
         actorLabel: actor.id,
@@ -1049,14 +1055,19 @@ export async function createSessionTypeAction(
   }
 }
 
+/**
+ * Changing between Standard and Feedback changes who sees interviewers' names in
+ * projects that already use the type, so that has to be confirmed first.
+ */
 export async function updateSessionTypeAction(
   id: string,
   name: string,
   description?: string,
-  classification?: "STANDARD" | "FEEDBACK"
+  classification?: "STANDARD" | "FEEDBACK",
+  privacyConfirmed = false
 ): Promise<
-  | { ok: true; id: string; name: string; description: string; classification: string; isActive: boolean }
-  | { ok: false; reason: string }
+  | { ok: true; id: string; name: string; description: string; classification: string; isActive: boolean; defaults: SessionTypeDefaults | null }
+  | { ok: false; reason: string; use?: { projects: number; sessions: number } }
 > {
   const actor = await activeActorForRoles(["org_owner"]);
   if (!actor) return { ok: false, reason: "unauthorized" };
@@ -1065,17 +1076,41 @@ export async function updateSessionTypeAction(
   if (!name?.trim()) {
     return { ok: false, reason: "Name is required." };
   }
-  const updated = await dataUpdateSessionType(id, {
-    name,
-    description,
-    classification,
-    ...auditActor,
-  });
-  if (!updated) {
-    return { ok: false, reason: "Session type not found." };
+  if (classification && privacyConfirmed !== true) {
+    const current = await db.sessionType.findUnique({ where: { id }, select: { classification: true } });
+    if (current && current.classification !== classification) {
+      return { ok: false, reason: "confirm_privacy", use: await sessionTypeUse(id) };
+    }
   }
-  revalidatePath("/admin/session-types");
-  return { ok: true, ...updated };
+  try {
+    const updated = await dataUpdateSessionType(id, {
+      name,
+      description,
+      classification,
+      ...auditActor,
+    });
+    if (!updated) {
+      return { ok: false, reason: "Session type not found." };
+    }
+    revalidatePath("/admin/session-types");
+    return { ok: true, ...updated };
+  } catch (e: any) {
+    if (e?.code === "P2002") return { ok: false, reason: "A session type with that name already exists." };
+    throw e;
+  }
+}
+
+/** Saves what choosing this type fills in on the project form. Projects that exist never change. */
+export async function saveSessionTypeDefaultsAction(
+  id: string,
+  defaults: SessionTypeDefaults
+): Promise<{ ok: true; defaults: SessionTypeDefaults | null } | { ok: false; reason: string; errors?: DefaultsErrors }> {
+  const actor = await activeActorForRoles(["org_owner"]);
+  if (!actor) return { ok: false, reason: "unauthorized" };
+  const { name } = await namedActor(actor);
+  const result = await saveSessionTypeDefaults(String(id), defaults, { actorId: actor.id, actorLabel: name });
+  if (result.ok) revalidatePath("/admin/session-types");
+  return result;
 }
 
 export async function deleteSessionTypeAction(

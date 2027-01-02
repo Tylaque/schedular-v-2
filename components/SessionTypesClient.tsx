@@ -9,6 +9,8 @@ import {
   reactivateSessionTypeAction,
 } from "@/lib/actions";
 import type { SessionTypeRecord } from "@/lib/data/session-types";
+import ChoiceDialog from "@/components/shared/ChoiceDialog";
+import SessionTypeDefaultsPanel from "@/components/SessionTypeDefaultsPanel";
 
 type Classification = "STANDARD" | "FEEDBACK";
 
@@ -17,15 +19,40 @@ const CLASSIFICATION_OPTIONS: { value: Classification; label: string; hint: stri
   { value: "FEEDBACK", label: "Feedback", hint: "Participants don't see the interviewer's name" },
 ];
 
+const FIELD = "w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800";
+const CARD = "rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900";
+const byName = (a: SessionTypeRecord, b: SessionTypeRecord) => a.name.localeCompare(b.name);
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+function TypeDetails({ type }: { type: SessionTypeRecord }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-gray-900 break-words dark:text-gray-50">{type.name}</h2>
+        <span className={`inline-flex items-center text-xs font-medium rounded-full px-2.5 py-0.5 ${
+          type.classification === "FEEDBACK"
+            ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+            : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+        }`}>
+          {CLASSIFICATION_OPTIONS.find((o) => o.value === type.classification)?.label}
+        </span>
+      </div>
+      {type.description && <p className="mt-0.5 text-sm text-gray-600 break-words dark:text-gray-400">{type.description}</p>}
+    </div>
+  );
+}
+
 export default function SessionTypesClient({
   sessionTypes,
-  allSessionTypes,
+  certifications,
 }: {
   sessionTypes: SessionTypeRecord[];
-  allSessionTypes: SessionTypeRecord[];
+  certifications: { id: string; name: string }[];
 }) {
-  const [items, setItems] = useState(sessionTypes);
-  const [allItems, setAllItems] = useState(allSessionTypes);
+  const [allItems, setAllItems] = useState(sessionTypes);
+  const items = allItems.filter((c) => c.isActive);
+  const deactivated = allItems.filter((c) => !c.isActive);
+  const change = (id: string, part: Partial<SessionTypeRecord>) => setAllItems((prev) => prev.map((c) => (c.id === id ? { ...c, ...part } : c)));
   const [showDeactivated, setShowDeactivated] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -37,6 +64,7 @@ export default function SessionTypesClient({
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editClass, setEditClass] = useState<Classification>("STANDARD");
+  const [privacyChange, setPrivacyChange] = useState<{ projects: number; sessions: number } | null>(null);
 
   function showError(err: unknown, fallback: string) {
     const reason =
@@ -52,9 +80,8 @@ export default function SessionTypesClient({
     try {
       const result = await createSessionTypeAction(createName, createDesc, createClass);
       if (result.ok) {
-        const newItem = { id: result.id, name: result.name, description: result.description, classification: result.classification as Classification, isActive: result.isActive };
-        setItems((prev) => [...prev, newItem]);
-        setAllItems((prev) => [...prev, newItem]);
+        const newItem: SessionTypeRecord = { ...result, classification: result.classification as Classification, defaults: null };
+        setAllItems((prev) => [...prev, newItem].sort(byName));
         setCreateName("");
         setCreateDesc("");
         setCreateClass("STANDARD");
@@ -76,16 +103,18 @@ export default function SessionTypesClient({
     setEditClass(item.classification as Classification);
   }
 
-  async function handleUpdate() {
+  async function handleUpdate(privacyConfirmed = false) {
     if (!editingId) return;
     setSaving(true);
     setMsg(null);
     try {
-      const result = await updateSessionTypeAction(editingId, editName, editDesc, editClass);
+      const result = await updateSessionTypeAction(editingId, editName, editDesc, editClass, privacyConfirmed);
       if (result.ok) {
-        setItems((prev) => prev.map((c) => (c.id === editingId ? { ...c, name: result.name, description: result.description, classification: result.classification as Classification } : c)));
+        change(editingId, { name: result.name, description: result.description, classification: result.classification as Classification, defaults: result.defaults });
         setEditingId(null);
         setMsg({ type: "ok", text: "Session type updated." });
+      } else if (result.use) {
+        setPrivacyChange(result.use);
       } else {
         setMsg({ type: "err", text: result.reason });
       }
@@ -105,8 +134,7 @@ export default function SessionTypesClient({
     try {
       const result = await deleteSessionTypeAction(id);
       if (result.ok) {
-        setItems((prev) => prev.filter((c) => c.id !== id));
-        setAllItems((prev) => prev.map((c) => (c.id === id ? { ...c, isActive: false } : c)));
+        change(id, { isActive: false });
         setMsg({ type: "ok", text: "Session type deactivated." });
       } else {
         setMsg({ type: "err", text: result.reason });
@@ -124,12 +152,7 @@ export default function SessionTypesClient({
     try {
       const result = await reactivateSessionTypeAction(id);
       if (result.ok) {
-        setAllItems((prev) => prev.map((c) => (c.id === id ? { ...c, isActive: true } : c)));
-        setItems((prev) => {
-          const reactivated = allItems.find((c) => c.id === id);
-          if (!reactivated) return prev;
-          return [...prev, { ...reactivated, isActive: true }].sort((a, b) => a.name.localeCompare(b.name));
-        });
+        change(id, { isActive: true });
         setMsg({ type: "ok", text: "Session type reactivated." });
       } else {
         setMsg({ type: "err", text: result.reason });
@@ -145,6 +168,7 @@ export default function SessionTypesClient({
     <div>
       {msg && (
         <div
+          role={msg.type === "ok" ? "status" : "alert"}
           className={`mb-4 p-3 rounded-lg text-sm ${
             msg.type === "ok"
               ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/40 dark:border-emerald-800 dark:text-emerald-300"
@@ -165,6 +189,7 @@ export default function SessionTypesClient({
             value={createName}
             onChange={(e) => setCreateName(e.target.value)}
             placeholder="Session type name (e.g. Interview)"
+            aria-label="Session type name"
             className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
           />
           <input
@@ -172,12 +197,14 @@ export default function SessionTypesClient({
             value={createDesc}
             onChange={(e) => setCreateDesc(e.target.value)}
             placeholder="Short description (optional)"
+            aria-label="Short description (optional)"
             className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
           />
           <select
+            aria-label="Standard or Feedback"
             value={createClass}
             onChange={(e) => setCreateClass(e.target.value as Classification)}
-            className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
+            className="min-w-0 text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
           >
             {CLASSIFICATION_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>{opt.label} — {opt.hint}</option>
@@ -193,161 +220,114 @@ export default function SessionTypesClient({
         </button>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden dark:border-gray-700 dark:bg-gray-900">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-950">
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Name</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Description</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Classification</th>
-              <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((c) =>
-              editingId === c.id ? (
-                <tr key={c.id} className="border-b border-gray-100 last:border-b-0 bg-amber-50/50 dark:border-gray-800 dark:bg-amber-900/10">
-                  <td className="px-4 py-3">
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <input
-                      type="text"
-                      value={editDesc}
-                      onChange={(e) => setEditDesc(e.target.value)}
-                      className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <select
-                      value={editClass}
-                      onChange={(e) => setEditClass(e.target.value as Classification)}
-                      className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800"
-                    >
-                      {CLASSIFICATION_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={handleUpdate}
-                        disabled={saving || !editName.trim()}
-                        className="inline-flex items-center gap-1 text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 disabled:opacity-50 rounded-lg px-3 py-1.5"
-                      >
-                        <Check className="w-4 h-4" /> Save
-                      </button>
-                      <button
-                        onClick={() => setEditingId(null)}
-                        className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 px-2 py-1.5 dark:text-gray-400"
-                      >
-                        <X className="w-4 h-4" /> Cancel
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                <tr key={c.id} className="border-b border-gray-100 last:border-b-0 hover:bg-gray-50 transition-colors dark:border-gray-800 dark:hover:bg-gray-800">
-                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-gray-50">{c.name}</td>
-                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{c.description || "\u2014"}</td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center text-xs font-medium rounded-full px-2.5 py-0.5 ${
-                      c.classification === "FEEDBACK"
-                        ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-                        : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
-                    }`}>
-                      {CLASSIFICATION_OPTIONS.find(o => o.value === c.classification)?.label ?? c.classification}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={() => startEdit(c)}
-                        className="p-1.5 text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800"
-                        title="Edit"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(c.id)}
-                        className="p-1.5 text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30"
-                        title="Deactivate"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              )
+      <ul className="space-y-3">
+        {items.map((c) => (
+          <li key={c.id} className={`${CARD} overflow-hidden`}>
+            {editingId === c.id ? (
+              <form onSubmit={(e) => { e.preventDefault(); handleUpdate(); }} className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+                <input type="text" aria-label="Name" autoFocus value={editName} onChange={(e) => setEditName(e.target.value)} className={FIELD} />
+                <input type="text" aria-label="Description" placeholder="Short description (optional)" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} className={FIELD} />
+                <select aria-label="Standard or Feedback" value={editClass} onChange={(e) => setEditClass(e.target.value as Classification)} className={`${FIELD} min-w-0`}>
+                  {CLASSIFICATION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label} — {opt.hint}</option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={saving || !editName.trim()}
+                    className="inline-flex min-h-[40px] items-center gap-1 text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 disabled:opacity-50 rounded-lg px-3"
+                  >
+                    <Check aria-hidden="true" className="w-4 h-4" /> Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(null)}
+                    className="inline-flex min-h-[40px] items-center gap-1 text-sm text-gray-500 hover:text-gray-700 px-2 dark:text-gray-400 dark:hover:text-gray-200"
+                  >
+                    <X aria-hidden="true" className="w-4 h-4" /> Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex items-start gap-2 p-4">
+                <TypeDetails type={c} />
+                <div className="-my-1.5 -mr-2 flex shrink-0 items-center">
+                  <button
+                    onClick={() => startEdit(c)}
+                    aria-label={`Edit ${c.name}`}
+                    title="Edit"
+                    className="grid h-10 w-10 place-items-center text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800"
+                  >
+                    <Pencil aria-hidden="true" className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => handleDelete(c.id)}
+                    aria-label={`Deactivate ${c.name}`}
+                    title="Deactivate"
+                    className="grid h-10 w-10 place-items-center text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30"
+                  >
+                    <Trash2 aria-hidden="true" className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
             )}
-            {items.length === 0 && (
-              <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                  No session types yet. Add the first one above.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            <SessionTypeDefaultsPanel type={c} certifications={certifications} onSaved={(defaults) => change(c.id, { defaults })} />
+          </li>
+        ))}
+        {items.length === 0 && (
+          <li className={`${CARD} px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400`}>No session types yet. Add the first one above.</li>
+        )}
+      </ul>
 
-      {allItems.some((c) => !c.isActive) && (
+      {deactivated.length > 0 && (
         <div className="mt-6">
           <button
             onClick={() => setShowDeactivated(!showDeactivated)}
+            aria-expanded={showDeactivated}
             className="text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 flex items-center gap-1 mb-3"
           >
-            {showDeactivated ? "Hide" : "Show"} deactivated ({allItems.filter((c) => !c.isActive).length})
+            {showDeactivated ? "Hide" : "Show"} deactivated ({deactivated.length})
           </button>
           {showDeactivated && (
-            <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden dark:border-gray-700 dark:bg-gray-900">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-950">
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Name</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Description</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Classification</th>
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {allItems.filter((c) => !c.isActive).map((c) => (
-                    <tr key={c.id} className="border-b border-gray-100 last:border-b-0 opacity-60 dark:border-gray-800">
-                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-gray-50">{c.name}</td>
-                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{c.description || "\u2014"}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex items-center text-xs font-medium rounded-full px-2.5 py-0.5 ${
-                          c.classification === "FEEDBACK"
-                            ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-                            : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
-                        }`}>
-                          {CLASSIFICATION_OPTIONS.find(o => o.value === c.classification)?.label ?? c.classification}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end">
-                          <button
-                            onClick={() => handleReactivate(c.id)}
-                            disabled={saving}
-                            className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-600 hover:text-emerald-700 disabled:opacity-50 dark:text-emerald-400 dark:hover:text-emerald-300"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" /> Reactivate
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="space-y-3">
+              {deactivated.map((c) => (
+                <li key={c.id} className={`${CARD} flex items-start gap-2 p-4`}>
+                  <div className="flex min-w-0 flex-1 opacity-60"><TypeDetails type={c} /></div>
+                  <button
+                    onClick={() => handleReactivate(c.id)}
+                    disabled={saving}
+                    className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-emerald-600 hover:text-emerald-700 disabled:opacity-50 dark:text-emerald-400"
+                  >
+                    <RefreshCw aria-hidden="true" className="w-3.5 h-3.5" /> Reactivate
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
+      )}
+
+      {privacyChange && (
+        <ChoiceDialog
+          title={editClass === "FEEDBACK" ? "Hide interviewers' names?" : "Show interviewers' names?"}
+          onDismiss={() => setPrivacyChange(null)}
+          choices={[
+            { label: "Cancel", onChoose: () => setPrivacyChange(null) },
+            { label: editClass === "FEEDBACK" ? "Change to Feedback" : "Change to Standard", primary: true, onChoose: () => { setPrivacyChange(null); handleUpdate(true); } },
+          ]}
+        >
+          <p>
+            {editClass === "FEEDBACK"
+              ? "Participants will no longer see who their interviewer is, or be able to choose one. Emails already sent can't be changed."
+              : "Participants will be able to see who their interviewer is, including for sessions already booked."}
+          </p>
+          <p className="font-medium text-gray-900 dark:text-gray-50">
+            {privacyChange.projects + privacyChange.sessions === 0
+              ? "No projects or upcoming sessions use this type yet."
+              : `This takes effect straight away in ${count(privacyChange.projects, "project")} and ${count(privacyChange.sessions, "upcoming session")}.`}
+          </p>
+        </ChoiceDialog>
       )}
     </div>
   );

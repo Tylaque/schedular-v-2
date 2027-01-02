@@ -43,6 +43,7 @@ const cases = [
   ["updateSessionTypeAction", () => actions.updateSessionTypeAction("id", "Name")],
   ["deleteSessionTypeAction", () => actions.deleteSessionTypeAction("id")],
   ["reactivateSessionTypeAction", () => actions.reactivateSessionTypeAction("id")],
+  ["saveSessionTypeDefaultsAction", () => actions.saveSessionTypeDefaultsAction("id", {})],
   ["createZoomAccountAction", () => actions.createZoomAccountAction({})],
   ["setZoomAccountActiveAction", () => actions.setZoomAccountActiveAction("id", true)],
   ["deleteZoomAccountAction", () => actions.deleteZoomAccountAction("id")],

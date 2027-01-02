@@ -13,7 +13,7 @@ const actionFiles = {
     "reactivateAdminAction", "saveAvailabilityRangesAction", "addParticipantAction", "sendInvitesNowAction",
     "removeParticipantAction", "manuallyResolveFlaggedBookingAction", "createCertificationAction", "updateCertificationAction",
     "deleteCertificationAction", "setAdminCertificationsAction", "setProjectCertificationRequirementsAction",
-    "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction", "reactivateSessionTypeAction",
+    "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction", "reactivateSessionTypeAction", "saveSessionTypeDefaultsAction",
     "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction", "syncZoomPoolAction",
     "getZoomPoolStatusAction", "updateNotificationPreferencesAction", "updateMyTimezoneAction", "getFilteredAvailabilityAction", "getManageLinkAction",
     "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction", "savePrivacyNoticeAction", "stopZoomRecordingsAction",
@@ -40,7 +40,7 @@ const roleActions = new Set([
   "createProjectAction", "changeAdminRoleAction", "promoteToOrgOwnerAction", "deactivateAdminAction", "reactivateAdminAction",
   "inviteAssociateAction", "createCertificationAction", "updateCertificationAction", "deleteCertificationAction",
   "setAdminCertificationsAction", "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction",
-  "reactivateSessionTypeAction", "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction",
+  "reactivateSessionTypeAction", "saveSessionTypeDefaultsAction", "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction",
   "syncZoomPoolAction", "getZoomPoolStatusAction",
   "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction", "savePrivacyNoticeAction", "stopZoomRecordingsAction",
 ]);
@@ -148,7 +148,7 @@ test("matrix registry covers every use-server export and every route handler", (
     return [key, policy];
   }));
   assert.ok([...classes.values()].every((value) => ["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].includes(value)));
-  assert.equal(classes.size, 81);
+  assert.equal(classes.size, 82);
   const counts = Object.fromEntries(["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].map((kind) => [kind, [...classes.values()].filter((value) => value === kind).length]));
   console.log("RAW coverage inventory:", JSON.stringify({
     actionFiles: Object.keys(actionFiles).length,

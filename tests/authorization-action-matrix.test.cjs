@@ -65,6 +65,7 @@ function argsFor(name, f, user, suffix) {
     case "updateSessionTypeAction": return [missing, "Matrix"];
     case "deleteSessionTypeAction":
     case "reactivateSessionTypeAction": return [missing];
+    case "saveSessionTypeDefaultsAction": return [missing, {}];
     case "createZoomAccountAction": return [{ label: "", zoomUserId: "", zoomEmail: "" }];
     case "setZoomAccountActiveAction": return [missing, true];
     case "deleteZoomAccountAction": return [missing];
@@ -204,7 +205,7 @@ test("staff server actions run through the five-case authorization matrix", asyn
     };
     console.log("RAW action matrix counts:", JSON.stringify({ entrypoints: rows.length, cases: rows.length * 5, findings }));
     console.log("RAW action matrix outcomes:", JSON.stringify({ noSession: rows.filter((row) => row.results[0].authOutcome === "rejected").length, adminRole: rows.filter((row) => row.results[1].authOutcome === "rejected").length, superAdmin: rows.filter((row) => row.results[2].authOutcome === "rejected").length, deactivated: rows.filter((row) => row.results[3].authOutcome === "rejected").length, allowedOwner: rows.filter((row) => row.results[4].authOutcome === "allowed").length }));
-    assert.equal(rows.length, 43, "every staff-scoped lib/actions.ts export must be invoked");
+    assert.equal(rows.length, 44, "every staff-scoped lib/actions.ts export must be invoked");
     assert.deepEqual([...tokenGuarded], ["claimWaitlistOfferAction"], "token-guarded actions are covered by signed-token tests");
     assert.deepEqual(noSessionFailures, []);
     assert.deepEqual(inactiveFailures, []);
