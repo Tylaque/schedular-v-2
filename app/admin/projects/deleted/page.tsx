@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requireActiveSession, isOrgOwner } from "@/lib/authz";
 import { listDeletedProjects } from "@/lib/data/project-deletion";
+import { getDeletedProjectLogos } from "@/lib/data/project-logo";
 import DeletedProjectsClient from "@/components/DeletedProjectsClient";
 import CountPill from "@/components/shared/CountPill";
 import { dtScreenVars, pageTitleStyle, pageSubtitleStyle } from "@/lib/design-tokens";
@@ -13,7 +14,7 @@ export default async function DeletedProjectsPage() {
   const actor = await requireActiveSession(() => null);
   if (!actor || !isOrgOwner(actor.role)) redirect("/admin/projects");
 
-  const projects = await listDeletedProjects();
+  const [projects, logos] = await Promise.all([listDeletedProjects(), getDeletedProjectLogos()]);
 
   return (
     <div className="max-w-5xl mx-auto p-6" style={dtScreenVars()}>
@@ -40,6 +41,7 @@ export default async function DeletedProjectsPage() {
           company: p.company,
           initials: p.brandingLogoInitial,
           color: p.brandingPrimaryColor,
+          logo: logos.get(p.id) ?? null,
           deletedOn: p.deletedAt!.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
           deletedByName: p.deletedByName,
           bookings: p._count.bookings,

@@ -20,6 +20,7 @@ export function bookingPageProject(project: ProjectWithAdmins) {
     id: project.id,
     name: project.name,
     company: project.company,
+    logo: project.logo,
     description: project.description,
     durationMinutes: project.durationMinutes,
     timezone: project.timezone,

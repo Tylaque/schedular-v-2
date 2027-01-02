@@ -29,6 +29,7 @@ const routeAllowList = new Map([
   ["POST /api/auth/request-password-reset", "public generic password-reset request"],
   ["GET /api/participants/template", "public import-template download"],
   ["GET /api/health", "public health probe"],
+  ["GET /api/logo/[key]", "public logo image with a random address"],
   ["GET /api/cron/send-reminders", "Bearer CRON_SECRET guarded job"],
   ["GET /api/cron/purge-audit-log", "Bearer CRON_SECRET guarded job"],
   ["GET /api/cron/reset-demo", "Bearer CRON_SECRET guarded job"],

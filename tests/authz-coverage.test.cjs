@@ -66,6 +66,8 @@ const routeClasses = {
   "app/api/cron/send-reminders/route.ts:GET": "TOKEN-GUARDED",
   "app/api/dashboard/admin/route.ts:GET": "PROJECT-SCOPED",
   "app/api/graph-status/route.ts:GET": "ROLE-RESTRICTED",
+  "app/api/logo/[key]/route.ts:GET": "PUBLIC",
+  "app/api/project-logo/route.ts:POST": "ROLE-RESTRICTED",
   "app/api/health/route.ts:GET": "PUBLIC",
   "app/api/participants/import/route.ts:POST": "PROJECT-SCOPED",
   "app/api/participants/template/route.ts:GET": "PUBLIC",
@@ -146,7 +148,7 @@ test("matrix registry covers every use-server export and every route handler", (
     return [key, policy];
   }));
   assert.ok([...classes.values()].every((value) => ["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].includes(value)));
-  assert.equal(classes.size, 79);
+  assert.equal(classes.size, 81);
   const counts = Object.fromEntries(["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].map((kind) => [kind, [...classes.values()].filter((value) => value === kind).length]));
   console.log("RAW coverage inventory:", JSON.stringify({
     actionFiles: Object.keys(actionFiles).length,

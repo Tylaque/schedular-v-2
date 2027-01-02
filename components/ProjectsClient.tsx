@@ -129,7 +129,7 @@ function ProjectCard({
 
   return (
     <article className="project-card relative flex items-start gap-4">
-      <ProjectBadge initials={project.branding.logoInitial} color={project.branding.primaryColor} />
+      <ProjectBadge initials={project.branding.logoInitial} color={project.branding.primaryColor} logo={project.logo} />
 
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

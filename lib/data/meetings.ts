@@ -17,6 +17,8 @@
 // An audit event is recorded on every fallback outcome.
 
 import { Resend } from "resend";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
@@ -118,7 +120,7 @@ async function notifyOwnerAndAudit(input: {
       no_meeting_link: "true",
     };
 
-    const rendered = renderTemplate(template, ctx);
+    const rendered = renderWithLogo(template, ctx, await getEmailLogo(input.project.id));
     const resendApiKey = process.env.RESEND_API_KEY ?? "";
     if (!resendApiKey) {
       await logNotification({

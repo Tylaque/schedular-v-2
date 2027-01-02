@@ -1,4 +1,5 @@
 import { sessionStartMs } from "@/lib/timezone";
+import type { LogoInfo } from "@/lib/logo";
 
 export type Admin = {
   id: string;
@@ -27,6 +28,7 @@ export type Project = {
   autoCompleteBookings: boolean;
   status: "draft" | "active" | "paused" | "closed" | "archived";
   branding: { logoInitial: string; primaryColor: string; senderName: string };
+  logo?: LogoInfo | null;
   availabilityPeriodDays: number;
   ownerId: string | null;
   meetingPlatformPreference: "zoom" | "teams" | "auto";

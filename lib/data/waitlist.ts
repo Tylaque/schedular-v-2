@@ -1,4 +1,6 @@
 import { Resend } from "resend";
+import { getEmailLogo, LOGO_SELECT } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { db, isSerializationConflict } from "@/lib/db";
 import { recordAudit } from "@/lib/data/audit";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
@@ -86,7 +88,7 @@ export async function joinWaitlist(input: {
 export async function getWaitlistEntry(entryId: string) {
   return db.waitlistEntry.findUnique({
     where: { id: entryId },
-    include: { project: { select: { name: true, company: true, durationMinutes: true, timezone: true, status: true, deletedAt: true } } },
+    include: { project: { select: { name: true, company: true, durationMinutes: true, timezone: true, status: true, deletedAt: true, logo: { select: LOGO_SELECT } } } },
   });
 }
 
@@ -191,7 +193,7 @@ export async function offerNextWaitlistEntry(
       admin_name: "",
       meeting_link: "",
     };
-    const rendered = renderTemplate(template, ctx);
+    const rendered = renderWithLogo(template, ctx, await getEmailLogo(projectId));
     const resendApiKey = process.env.RESEND_API_KEY ?? "";
     if (!resendApiKey) {
       await logNotification({

@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { DEMO_PROJECT_ID } from "@/lib/demo";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
@@ -166,7 +168,7 @@ export async function sendReminders(): Promise<ReminderResult> {
           reminder_label: schedule.label,
           is_feedback: hideInterviewer ? "true" : "",
         };
-        const rendered = renderTemplate(template, ctx);
+        const rendered = renderWithLogo(template, ctx, await getEmailLogo(booking.projectId));
 
         const logId = await claimReminder({
           dedupKey: `reminder:${booking.id}:${schedule.hoursBefore}`,

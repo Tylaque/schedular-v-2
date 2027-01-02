@@ -286,6 +286,7 @@ model Project {
   recordingPermission       Boolean        @default(false)
   consentTexts              ConsentText[]
   consentRecords            ConsentRecord[]
+  logo                      ProjectLogo?
   deletedAt                 DateTime?
   deletedBy                 String?
   createdAt                 DateTime       @default(now())
@@ -548,6 +549,22 @@ model NotificationLog {
   createdAt      DateTime            @default(now())
 
   @@index([dedupKey, createdAt])
+}
+
+/// A project's company logo, already checked and resized. Kept apart from Project
+/// so the picture is only read when it is shown.
+model ProjectLogo {
+  projectId   String   @id
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// The public address. Random, so it says nothing about the project.
+  key         String   @unique @default(uuid())
+  image       Bytes
+  contentType String
+  width       Int
+  height      Int
+  version     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 enum AuditAction {
