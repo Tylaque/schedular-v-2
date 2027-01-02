@@ -1,4 +1,6 @@
 import { db, isSerializationConflict } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { recordAudit } from "@/lib/data/audit";
 import { offerNextWaitlistEntry, rescindOffersForSlot } from "@/lib/data/waitlist";
 import { getActiveTemplate, getActiveTemplateByAudience, renderTemplate } from "@/lib/data/templates";
@@ -177,6 +179,7 @@ async function sendNotification(
     } catch {}
 
     const isDemo = isDemoProjectId(project.id);
+    const logo = await getEmailLogo(project.id);
 
     const baseCtx: Record<string, string> = {
       participant_name: booking.participantName,
@@ -276,7 +279,7 @@ async function sendNotification(
         const recipientTemplate = category === "booking_confirmation"
           ? await getActiveTemplateByAudience(category, recipient.role, booking.projectId)
           : template;
-        rendered = isDemo && isParticipant ? renderDemoVisitorEmail(recipientTemplate, ctx) : renderTemplate(recipientTemplate, ctx);
+        rendered = renderWithLogo(recipientTemplate, ctx, logo, isDemo && isParticipant ? renderDemoVisitorEmail : renderTemplate);
         if (category === "reschedule_notice" && joinUrl && !rendered.bodyHtml.includes(escapeHtml(joinUrl))) {
           rendered.bodyHtml = addParagraph(rendered.bodyHtml, joinParagraph(joinUrl, meetingPlatformLabel), "above sign-off");
         }

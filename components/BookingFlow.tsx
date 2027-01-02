@@ -19,6 +19,7 @@ import { slotsByDay, type Slot } from "@/lib/slots";
 import TimesShownIn from "@/components/TimesShownIn";
 import { confirmBookingAction, joinWaitlistAction, getFilteredAvailabilityAction } from "@/lib/actions";
 import { NAME_HAS_ADDRESS, nameHasAddress } from "@/lib/participant-name";
+import CompanyLogo from "@/components/CompanyLogo";
 import { NOT_TAKING_BOOKINGS, type bookingPageProject } from "@/lib/project-booking";
 import { TimeSlotList } from "@/components/SlotPicker";
 import { ConsentFields, PrivacyLine, useConsent } from "@/components/ConsentFields";
@@ -264,6 +265,7 @@ export default function BookingFlow({
         {step !== "confirmed" ? (
           <div className="grid grid-cols-1 md:grid-cols-[280px_1fr]">
             <div className="border-b md:border-b-0 md:border-r border-gray-200 dark:border-gray-700 p-6 flex flex-col gap-4">
+              <CompanyLogo logo={project.logo} company={project.company} />
               <div className="text-xs font-semibold tracking-wide text-brand-500 uppercase">{project.company}</div>
               <h2 className="text-lg font-bold text-gray-900 dark:text-gray-50 leading-snug">{project.name}</h2>
               <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">{project.description}</p>
@@ -559,6 +561,7 @@ export default function BookingFlow({
               <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-50 dark:bg-gray-950 border-2 border-dashed border-brand-100 dark:border-brand-700" />
               <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-50 dark:bg-gray-950 border-2 border-dashed border-brand-100 dark:border-brand-700" />
               <div className="p-5 text-left">
+                <CompanyLogo logo={project.logo} company={project.company} className="mb-3" />
                 <div className="text-xs font-semibold text-brand-500 uppercase tracking-wide mb-1">{project.company}</div>
                 <div className="font-bold text-gray-900 dark:text-gray-50 mb-3">{project.name}</div>
                 <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 mb-1.5">

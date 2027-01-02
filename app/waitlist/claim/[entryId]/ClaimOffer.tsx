@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, Check, CalendarDays, Loader2 } from "lucide-react";
+import CompanyLogo from "@/components/CompanyLogo";
+import type { LogoInfo } from "@/lib/logo";
 import { claimWaitlistOfferAction } from "@/lib/actions";
 import TimesShownIn from "@/components/TimesShownIn";
 import { toSlot } from "@/lib/slots";
@@ -15,9 +17,11 @@ export default function ClaimOffer({
   entry,
   claimToken,
   consentForm,
+  logo,
 }: {
   claimToken: string;
   consentForm: ConsentForm;
+  logo: LogoInfo | null;
   entry: {
     id: string;
     name: string;
@@ -72,6 +76,7 @@ export default function ClaimOffer({
     return (
       <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-8 text-center">
+          <CompanyLogo logo={logo} company={entry.project.company} className="mx-auto mb-4" />
           <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center mx-auto mb-4">
             <Check className="w-7 h-7 text-emerald-600 dark:text-emerald-300" />
           </div>
@@ -86,6 +91,7 @@ export default function ClaimOffer({
     return (
       <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-8 text-center">
+          <CompanyLogo logo={logo} company={entry.project.company} className="mx-auto mb-4" />
           <h3 className="text-lg font-bold text-gray-900 dark:text-gray-50 mb-2">Slot unavailable</h3>
           <p className="text-sm text-gray-500 dark:text-gray-400">{errorMsg}</p>
         </div>
@@ -97,6 +103,7 @@ export default function ClaimOffer({
     <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-8">
         <div className="text-center mb-6">
+          <CompanyLogo logo={logo} company={entry.project.company} className="mx-auto mb-4" />
           <div className="text-xs font-semibold tracking-wide text-brand-500 uppercase mb-1">{entry.project.company}</div>
           <h2 className="text-lg font-bold text-gray-900 dark:text-gray-50">{entry.project.name}</h2>
         </div>

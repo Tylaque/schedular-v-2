@@ -12,6 +12,8 @@ import ManageBookingResolved from "./ManageBookingResolved";
 import ManageConsent from "./ManageConsent";
 import SessionConsentChips from "@/components/SessionConsentChips";
 import { getConsentForm, getSessionConsent } from "@/lib/data/consent";
+import CompanyLogo from "@/components/CompanyLogo";
+import { LOGO_SELECT, logoInfo } from "@/lib/data/project-logo";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +60,7 @@ export default async function ManagePage({
           id: true, name: true, company: true, timezone: true,
           selfServiceWindowHours: true, durationMinutes: true, slug: true,
           lockRescheduleToOriginalAdmin: true, status: true,
+          logo: { select: LOGO_SELECT },
         },
       },
     },
@@ -86,6 +89,7 @@ export default async function ManagePage({
   }
 
   const { project } = booking;
+  const logo = logoInfo(project.logo);
   const inPast = isSessionInPast(booking.dateKey, booking.time, project.timezone);
 
   let consent: React.ReactNode = null;
@@ -112,7 +116,7 @@ export default async function ManagePage({
   // A reschedule or cancel moves the booking out of "confirmed": the old
   // manage link must show a clear, accurate message — never a bare 404.
   if (booking.status !== "confirmed") {
-    return <ManageBookingResolved status={booking.status}>{consent}</ManageBookingResolved>;
+    return <ManageBookingResolved status={booking.status} logo={logo && <CompanyLogo logo={logo} company={project.company} />}>{consent}</ManageBookingResolved>;
   }
 
   const hoursLeft = hoursUntilSession(booking.dateKey, booking.time, project.timezone);
@@ -140,6 +144,7 @@ export default async function ManagePage({
       project={{
         name: project.name,
         company: project.company,
+        logo,
         timezone: project.timezone,
         selfServiceWindowHours: project.selfServiceWindowHours,
         durationMinutes: project.durationMinutes,

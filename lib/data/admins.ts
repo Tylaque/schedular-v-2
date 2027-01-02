@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { logoImage, renderWithLogo } from "@/lib/email-logo";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
 import { getActiveTemplate, renderTemplate } from "@/lib/data/templates";
@@ -100,6 +102,8 @@ export async function inviteAssociate(input: {
     const safeCompanyName = escapeHtml(projectName?.company ?? "your organisation");
     const safeSignInUrl = escapeHtml(`${baseUrl}/auth/signin`);
     const resend = new Resend(process.env.RESEND_API_KEY ?? "");
+    const logo = await getEmailLogo(input.projectId);
+    const logoRow = logo ? `<tr><td style="padding:32px 32px 0;">${logoImage(logo)}</td></tr>\n` : "";
 
     if (created && role === "super_admin") {
       // Direct-to-super_admin invite: do NOT create a password-setup token.
@@ -108,7 +112,7 @@ export async function inviteAssociate(input: {
       const html = `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
 <tr><td style="padding:40px 20px;background-color:#f3f4f6;">
 <table role="presentation" cellpadding="0" cellspacing="0" style="max-width:480px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;">
-<tr><td style="padding:32px 32px 0;">
+${logoRow}<tr><td style="padding:32px 32px 0;">
 <h1 style="margin:0;font-size:20px;font-weight:700;color:#111827;">You've been invited as a Super Admin on ${safeProjectLabel}</h1>
 </td></tr>
 <tr><td style="padding:16px 32px;">
@@ -171,7 +175,7 @@ Scheduler &mdash; Multi-project scheduling platform
         booking_link: `${baseUrl}/auth/signin`,
         company_logo: "",
       };
-      const rendered = renderTemplate(template, ctx);
+      const rendered = renderWithLogo(template, ctx, logo);
       const result = await resend.emails.send({
         from: getEmailFrom(),
         replyTo: getEmailReplyTo(),
@@ -202,7 +206,7 @@ Scheduler &mdash; Multi-project scheduling platform
       const html = `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
 <tr><td style="padding:40px 20px;background-color:#f3f4f6;">
 <table role="presentation" cellpadding="0" cellspacing="0" style="max-width:480px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;">
-<tr><td style="padding:32px 32px 0;">
+${logoRow}<tr><td style="padding:32px 32px 0;">
 <h1 style="margin:0;font-size:20px;font-weight:700;color:#111827;">You've been invited to ${safeProjectLabel}</h1>
 </td></tr>
 <tr><td style="padding:16px 32px;">

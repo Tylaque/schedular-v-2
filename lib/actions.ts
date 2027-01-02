@@ -17,6 +17,8 @@ import { canManageProject, requireActiveSession, requireRole, requireProjectAcce
 import { bookingRefusal, deleteProject, previewProjectDeletion, restoreProject } from "@/lib/data/project-deletion";
 import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
 import { logoInitialsError } from "@/lib/logo-initials";
+import { LogoError, processLogo, type ProcessedLogo } from "@/lib/logo-image";
+import { saveProjectLogo } from "@/lib/data/project-logo";
 import { isValidTimeZone, TIMEZONE_ERROR } from "@/lib/timezone";
 import { setAdminAvailabilityBulk } from "@/lib/data/availability";
 import { createBooking, cancelBooking } from "@/lib/data/bookings";
@@ -117,6 +119,7 @@ export async function createProjectAction(formData: {
   reminderSchedules?: ReminderScheduleInput[];
   defaultSessionTypeId?: string | null;
   consent?: ConsentSettingsInput;
+  logo?: LogoChange;
 }) {
   const actor = await activeActorForRoles(["org_owner", "super_admin"]);
   if (!actor) return;
@@ -128,10 +131,13 @@ export async function createProjectAction(formData: {
   if (!isValidTimeZone(formData.timezone)) return { ok: false as const, reason: TIMEZONE_ERROR };
   const consentProblem = formData.consent && consentSettingsProblem(formData.consent);
   if (consentProblem) return { ok: false as const, reason: consentProblem };
+  const logo = await readLogo(formData.logo);
+  if (typeof logo === "string") return { ok: false as const, reason: logo };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId ?? actor.id : actor.id;
   const created = await dataCreateProject({ ...formData, ownerId: effectiveOwnerId });
   if (formData.consent) await saveConsentSettings(created.id, formData.consent, await namedActor(actor));
+  if (logo) await saveProjectLogo(created.id, logo, await namedActor(actor));
   if (formData.certificationIds && formData.certificationIds.length > 0) {
     await setProjectCertificationRequirements({
       projectId: created.id,
@@ -147,6 +153,20 @@ export async function createProjectAction(formData: {
   }
   revalidatePath("/admin/projects");
   redirect("/admin/projects");
+}
+
+/** A newly chosen picture (as base64), null to remove the logo, or undefined to leave it alone. */
+type LogoChange = string | null;
+
+/** Checks the picture again, because anything can be sent here. Returns what's wrong as text. */
+async function readLogo(logo: LogoChange | undefined): Promise<ProcessedLogo | null | undefined | string> {
+  if (logo === undefined || logo === null) return logo;
+  try {
+    return await processLogo(Buffer.from(String(logo), "base64"));
+  } catch (err) {
+    if (err instanceof LogoError) return `Logo: ${err.message}`;
+    throw err;
+  }
 }
 
 async function namedActor(actor: AuthorizationActor): Promise<{ id: string; name: string }> {
@@ -266,6 +286,7 @@ export async function updateProjectAction(
     reminderSchedules?: ReminderScheduleInput[];
     defaultSessionTypeId?: string | null;
     consent?: ConsentSettingsInput;
+    logo?: LogoChange;
   }
 ): Promise<{
   ok: true;
@@ -295,6 +316,8 @@ export async function updateProjectAction(
   }
   const consentProblem = formData.consent && consentSettingsProblem(formData.consent);
   if (consentProblem) return { ok: false, reason: consentProblem };
+  const logo = await readLogo(formData.logo);
+  if (typeof logo === "string") return { ok: false, reason: logo };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId : actor.id;
   const wasActive = project.status === "active";
@@ -314,6 +337,7 @@ export async function updateProjectAction(
       syncAllRecording(project.id).catch((err) => console.error("Failed to update Zoom recording after a project change:", err));
     }
   }
+  if (logo !== undefined) await saveProjectLogo(project.id, logo, await namedActor(actor));
   revalidatePath("/admin/projects");
   revalidatePath(`/admin/projects/${slug}/edit`);
   revalidatePath(`/admin/projects/${project.id}/participants`);

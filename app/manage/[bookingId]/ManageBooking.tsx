@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Loader2, CheckCircle, XCircle, Video } from "lucide-react";
 import { participantCancelAction, participantRescheduleAction, saveParticipantTimezoneAction } from "./actions";
+import CompanyLogo from "@/components/CompanyLogo";
+import type { LogoInfo } from "@/lib/logo";
 import { ARCHIVED_RESCHEDULE } from "@/lib/project-booking";
 import SlotPicker from "@/components/SlotPicker";
 import TimesShownIn from "@/components/TimesShownIn";
@@ -29,6 +31,7 @@ type Project = {
   selfServiceWindowHours: number;
   durationMinutes: number;
   slug: string;
+  logo: LogoInfo | null;
 };
 
 const TOO_MANY = "Lots of changes are coming from your network. Please try again in 15 minutes.";
@@ -167,6 +170,7 @@ export default function ManageBooking({
         )}
 
         <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border p-6 space-y-5">
+          <CompanyLogo logo={project.logo} company={project.company} />
           <div className="text-xs font-semibold tracking-wide text-brand-500 uppercase">{project.company}</div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">Manage your booking</h1>
 

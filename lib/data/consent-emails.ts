@@ -1,4 +1,6 @@
 import { Resend } from "resend";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { addLogo } from "@/lib/email-logo";
 import { db } from "@/lib/db";
 import { DEMO_PROJECT_ID, isDemoProjectId } from "@/lib/demo";
 import { currentText, getSessionConsent } from "@/lib/data/consent";
@@ -20,7 +22,8 @@ async function send(email: {
   to: string; role: EmailAudience; category: "terms_reminder" | "recording_withdrawn"; projectId: string; subject: string; paragraphs: string[];
 }): Promise<boolean> {
   const subject = email.subject.replace(/[\r\n]+/g, " ");
-  const html = `<div style="font-family:sans-serif;max-width:600px;margin:0 auto">${email.paragraphs.map(p).join("\n")}</div>`;
+  const html = addLogo(
+    `<div style="font-family:sans-serif;max-width:600px;margin:0 auto">${email.paragraphs.map(p).join("\n")}</div>`, await getEmailLogo(email.projectId));
   let sent = false;
   try {
     const result = await new Resend(process.env.RESEND_API_KEY ?? "").emails.send({

@@ -4,6 +4,7 @@ import { isTakingBookings } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import ClaimOffer from "./ClaimOffer";
 import { getConsentForm } from "@/lib/data/consent";
+import { logoInfo } from "@/lib/data/project-logo";
 import { teamEmail } from "@/lib/public-limit";
 import { verifyWaitlistClaimToken } from "@/lib/waitlist-claim-token";
 
@@ -26,5 +27,5 @@ export default async function ClaimPage({
   if (!isTakingBookings(entry.project)) return <ProjectUnavailable notTakingBookings />;
 
   const consentForm = await getConsentForm(entry.projectId, { knownEmail: entry.email, teamEmail: await teamEmail() });
-  return <ClaimOffer entry={entry} claimToken={token!} consentForm={consentForm} />;
+  return <ClaimOffer entry={entry} claimToken={token!} consentForm={consentForm} logo={logoInfo(entry.project.logo)} />;
 }

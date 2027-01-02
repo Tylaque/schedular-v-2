@@ -1,6 +1,8 @@
 "use server";
 
 import { db } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { isDemoProjectId } from "@/lib/demo";
 import { renderDemoVisitorEmail } from "@/lib/email-extras";
 import { cancelBooking, rescheduleBookingTime } from "@/lib/data/bookings";
@@ -118,7 +120,8 @@ export async function requestManagePin(
       company_name: booking.project.company ?? "",
       pin,
     };
-    const rendered = isDemoProjectId(booking.projectId) ? renderDemoVisitorEmail(template, ctx) : renderTemplate(template, ctx);
+    const rendered = renderWithLogo(
+      template, ctx, await getEmailLogo(booking.projectId), isDemoProjectId(booking.projectId) ? renderDemoVisitorEmail : renderTemplate);
     pinTemplateId = template.id;
     pinSubject = rendered.subject;
     const resend = new Resend(process.env.RESEND_API_KEY ?? "");

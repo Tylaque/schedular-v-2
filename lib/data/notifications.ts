@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { recordAudit } from "@/lib/data/audit";
 import type { EmailCategory, EmailAudience, NotificationStatus } from "@prisma/client";
 import { renderTemplate } from "@/lib/data/templates";
@@ -75,7 +77,7 @@ export async function sendTestEmail(
     : draft ? { ...draft, id: undefined, projectId: null } : null;
   if (!template) throw new Error("Nothing to test: choose a template or pass a draft.");
 
-  const rendered = renderTemplate(template, sampleContext(template.category, template.audience));
+  const rendered = renderWithLogo(template, sampleContext(template.category, template.audience), await getEmailLogo(template.projectId));
 
   const log = await logNotification({
     templateId: template.id,

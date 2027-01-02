@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { LOGO_SELECT, logoInfo } from "@/lib/data/project-logo";
+import type { LogoInfo } from "@/lib/logo";
 import { recordAudit } from "@/lib/data/audit";
 import { offboardAdminFromProject } from "@/lib/data/offboarding";
 import { DEMO_SLUG } from "@/lib/demo";
@@ -28,6 +30,7 @@ export type ProjectWithAdmins = {
   status: "draft" | "active" | "paused" | "closed" | "archived";
   availabilityLockDate: Date;
   branding: { logoInitial: string; primaryColor: string; senderName: string };
+  logo: LogoInfo | null;
   admins: { id: string; name: string; initials: string }[];
   ownerId: string | null;
   ownerName: string | null;
@@ -66,6 +69,7 @@ function toProjectWithAdmins(row: {
   brandingLogoInitial: string;
   brandingPrimaryColor: string;
   brandingSenderName: string;
+  logo?: { key: string; version: string; width: number; height: number } | null;
   admins?: { admin: { id: string; name: string; initials: string } }[];
   ownerId: string | null;
   owner?: { name: string } | null;
@@ -105,6 +109,7 @@ function toProjectWithAdmins(row: {
       primaryColor: row.brandingPrimaryColor,
       senderName: row.brandingSenderName,
     },
+    logo: logoInfo(row.logo),
     ownerId: row.ownerId,
     ownerName: row.owner?.name ?? null,
     meetingPlatformPreference: row.meetingPlatformPreference,
@@ -141,7 +146,7 @@ export async function listProjects(
   };
   const rows = await db.project.findMany({
     where,
-    include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, defaultSessionType: { select: { id: true, name: true } } },
+    include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, logo: { select: LOGO_SELECT }, defaultSessionType: { select: { id: true, name: true } } },
     orderBy: { createdAt: "desc" },
   });
   return rows.map(toProjectWithAdmins);
@@ -150,7 +155,7 @@ export async function listProjects(
 export async function listProjectsForAdmin(adminId: string): Promise<ProjectWithAdmins[]> {
   const rows = await db.project.findMany({
     where: { deletedAt: null, NOT: { slug: DEMO_SLUG }, admins: { some: { adminId } } },
-    include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, defaultSessionType: { select: { id: true, name: true } } },
+    include: { admins: { include: { admin: true } }, owner: { select: { name: true } }, logo: { select: LOGO_SELECT }, defaultSessionType: { select: { id: true, name: true } } },
     orderBy: { createdAt: "desc" },
   });
   return rows.map(toProjectWithAdmins);
@@ -162,6 +167,7 @@ export async function getProjectBySlug(slug: string): Promise<ProjectWithAdmins 
       include: {
         admins: { include: { admin: true } },
         owner: { select: { name: true } },
+        logo: { select: LOGO_SELECT },
         defaultSessionType: { select: { id: true, name: true, classification: true } },
         reminderSchedules: { orderBy: { hoursBefore: "desc" }, select: { id: true, hoursBefore: true, label: true } },
       },

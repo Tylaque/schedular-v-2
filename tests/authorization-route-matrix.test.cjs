@@ -19,6 +19,7 @@ const routes = {
   "GET /api/availability-ranges": require("../app/api/availability-ranges/route.ts").GET,
   "GET /api/analytics": require("../app/api/analytics/route.ts").GET,
   "GET /api/graph-status": require("../app/api/graph-status/route.ts").GET,
+  "POST /api/project-logo": require("../app/api/project-logo/route.ts").POST,
   "GET /api/admins": require("../app/api/admins/route.ts").GET,
   "GET /api/dashboard/admin": require("../app/api/dashboard/admin/route.ts").GET,
 };
@@ -51,6 +52,7 @@ function responseFor(name, fn, fixture) {
     form.set("file", new File([""], "empty.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     return fn(new Request("http://localhost/api/participants/import", { method: "POST", body: form }));
   }
+  if (name === "POST /api/project-logo") return fn(new Request("http://localhost/api/project-logo", { method: "POST", body: "x", headers: { "content-length": "1" } }));
   if (name === "GET /api/calendar") return fn(req("/api/calendar?from=2030-01-01&to=2030-01-31&projectId=" + project.id));
   if (name === "GET /api/availability-ranges") return fn(req("/api/availability-ranges?fromDate=2030-01-01&toDate=2030-01-31"));
   if (name === "GET /api/analytics") return fn(req("/api/analytics?from=2030-01-01&to=2030-01-31&projectId=" + project.id));
@@ -133,7 +135,7 @@ test("authenticated route handlers are invoked across the authorization matrix",
       cases: matrix.map(([scenario, result]) => ({ scenario, outcome: result.outcome, status: result.status ?? null, error: result.error ?? null })),
     }));
     console.log("RAW authenticated route matrix outcomes:", JSON.stringify(compact));
-    assert.equal(Object.keys(routes).length, 15);
+    assert.equal(Object.keys(routes).length, 16);
     for (const row of cases) {
       assert.equal(row.matrix.length, 5);
       assert.equal(row.matrix[0][1].outcome, "rejected", `${row.entrypoint} must reject no session`);

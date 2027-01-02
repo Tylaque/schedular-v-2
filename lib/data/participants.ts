@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { getEmailLogo } from "@/lib/data/project-logo";
+import { renderWithLogo } from "@/lib/email-logo";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
 import { zoneLabel } from "@/lib/timezone";
@@ -155,7 +157,7 @@ export async function sendParticipantInvitation(participantId: string): Promise<
     company_logo: "",
     company_name: participant.project.company,
   };
-  const rendered = renderTemplate(template, ctx);
+  const rendered = renderWithLogo(template, ctx, await getEmailLogo(participant.projectId));
 
   const resend = new Resend(process.env.RESEND_API_KEY ?? "");
   const result = await resend.emails.send({

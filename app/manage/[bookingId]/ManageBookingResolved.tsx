@@ -2,8 +2,10 @@ import { Info } from "lucide-react";
 
 export default function ManageBookingResolved({
   status,
+  logo,
   children,
 }: {
+  logo?: React.ReactNode;
   children?: React.ReactNode;
   status: "confirmed" | "cancelled" | "rescheduled" | "completed";
 }) {
@@ -20,6 +22,7 @@ export default function ManageBookingResolved({
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex items-start justify-center p-4 pt-12">
       <div className="w-full max-w-2xl">
         <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border p-6 space-y-3">
+          {logo}
           <div className="flex items-start gap-2 rounded-lg p-3 text-sm bg-gray-50 border border-gray-200 text-gray-700 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-200">
             <Info className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="space-y-1">

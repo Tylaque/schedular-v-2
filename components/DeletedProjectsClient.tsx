@@ -6,6 +6,7 @@ import { FolderOpen } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { restoreProjectAction } from "@/lib/actions";
 import ProjectBadge from "@/components/ProjectBadge";
+import type { LogoInfo } from "@/lib/logo";
 import { cardTitleStyle, bodyTextStyle, metaTextStyle, secondaryButton } from "@/lib/design-tokens";
 
 type DeletedProject = {
@@ -14,6 +15,7 @@ type DeletedProject = {
   company: string;
   initials: string;
   color: string;
+  logo: LogoInfo | null;
   deletedOn: string;
   deletedByName: string;
   bookings: number;
@@ -85,7 +87,7 @@ export default function DeletedProjectsClient({ projects }: { projects: DeletedP
               key={p.id}
               className="project-card project-card-static flex flex-wrap items-center gap-4"
             >
-              <ProjectBadge initials={p.initials} color={p.color} />
+              <ProjectBadge initials={p.initials} color={p.color} logo={p.logo} />
               <div className="min-w-0 flex-1 basis-40">
                 <h2 className="break-words dt-text-primary" style={{ ...cardTitleStyle, color: undefined }}>{p.name}</h2>
                 <p className="mt-0.5 dt-text-secondary" style={{ ...bodyTextStyle, color: undefined }}>{p.company}</p>

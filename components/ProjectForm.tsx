@@ -7,6 +7,8 @@ import { createProjectAction, updateProjectAction, inviteAssociateAction, setPro
 import type { Project } from "@/lib/slotHelpers";
 import { OwnerGraphStatus } from "@/components/OwnerGraphStatus";
 import ProjectBadge from "@/components/ProjectBadge";
+import LogoField from "@/components/LogoField";
+import type { LogoInfo } from "@/lib/logo";
 import TimezonePicker from "@/components/TimezonePicker";
 import { isValidTimeZone, timezoneLockedMessage, TIMEZONE_ERROR } from "@/lib/timezone";
 import { LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
@@ -191,6 +193,8 @@ export default function ProjectForm({
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [consent, setConsent] = useState(() => initialConsent(consentSettings));
   const [consentProblems, setConsentProblems] = useState<ConsentErrors>({});
+  const [logo, setLogo] = useState<LogoInfo | null>(initialProject?.logo ?? null);
+  const logoChanged = (logo?.src ?? null) !== (initialProject?.logo?.src ?? null);
   const [saveError, setSaveError] = useState("");
   const [offboardingSummary, setOffboardingSummary] = useState<{
     reassigned: number;
@@ -306,6 +310,8 @@ export default function ProjectForm({
       assignmentMode: data.assignmentMode,
       defaultSessionTypeId: data.defaultSessionTypeId || null,
       reminderSchedules: data.reminderSchedules,
+      // A new picture is sent as it was previewed. Unchanged logos aren't sent.
+      logo: !logoChanged ? undefined : logo ? logo.src.slice(logo.src.indexOf(",") + 1) : null,
       consent: {
         termsRequired: consent.termsRequired,
         terms: consent.termsRequired ? consent.terms : undefined,
@@ -380,6 +386,9 @@ export default function ProjectForm({
               placeholder="Describe the project for participants and admins."
             />
           </div>
+          <div className="sm:col-span-2">
+            <LogoField logo={logo} changed={logoChanged} company={data.company} onChange={(next) => { setLogo(next); setSaveError(""); }} />
+          </div>
           <div>
             <label htmlFor="logo-initials" className="text-xs font-medium text-gray-500 dark:text-gray-400">Logo initials</label>
             <div className="flex items-start gap-3 mt-1">
@@ -395,7 +404,7 @@ export default function ProjectForm({
                   aria-describedby={errors.logoInitial ? "logo-initials-hint logo-initials-error" : "logo-initials-hint"}
                 />
                 <p id="logo-initials-hint" className="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Up to {LOGO_INITIALS_MAX} characters. Leave blank to use the company name.
+                  Shown when there&apos;s no logo. Up to {LOGO_INITIALS_MAX} characters. Leave blank to use the company name.
                 </p>
                 {errors.logoInitial && <p id="logo-initials-error" className="text-xs text-red-600 mt-1 dark:text-red-300">{errors.logoInitial}</p>}
               </div>
