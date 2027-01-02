@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import TextEditor from "@/components/TextEditor";
-import type { ConsentSettingsInput } from "@/lib/consent";
+import { RECORDING_PURPOSE, type ConsentSettingsInput } from "@/lib/consent";
 import type { ConsentSettings } from "@/lib/data/consent";
 
 const INPUT = "w-full text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600 dark:bg-gray-800";
@@ -16,7 +16,7 @@ export function initialConsent(settings?: ConsentSettings): Required<ConsentSett
     termsRequired: settings?.termsRequired ?? false,
     terms: { title: settings?.terms?.title ?? "", bodyHtml: settings?.terms?.bodyHtml ?? "" },
     recordingPermission: settings?.recordingPermission ?? false,
-    recordingPurpose: settings?.recordingPurpose ?? "",
+    recordingPurpose: settings?.recordingPurpose || RECORDING_PURPOSE,
   };
 }
 
@@ -76,9 +76,9 @@ export default function ConsentSection({ value, onChange, saved, errors, privacy
       {value.recordingPermission && (
         <div className="mt-3 sm:ml-7">
           <label htmlFor="recording-purpose" className={LABEL}>What recordings are used for</label>
-          <textarea id="recording-purpose" rows={2} value={value.recordingPurpose} maxLength={300} placeholder="Recordings are used to…" aria-invalid={!!errors.purpose} aria-describedby={errors.purpose ? "recording-purpose-error" : "recording-purpose-note"}
+          <textarea id="recording-purpose" rows={2} value={value.recordingPurpose} maxLength={300} placeholder={RECORDING_PURPOSE} aria-invalid={!!errors.purpose} aria-describedby={errors.purpose ? "recording-purpose-error" : "recording-purpose-note"}
             onChange={(e) => set({ recordingPurpose: e.target.value })} className={INPUT} />
-          <p id="recording-purpose-note" className={`mt-1 ${NOTE}`}>Write one full sentence. It shows under the box. People who have already answered agreed to the earlier wording.</p>
+          <p id="recording-purpose-note" className={`mt-1 ${NOTE}`}>Shows under the box. If you know who recordings may be shared with, say so here. People who have already answered agreed to the earlier wording.</p>
           {problem("recording-purpose-error", errors.purpose)}
         </div>
       )}

@@ -11,6 +11,7 @@ const recording = require("../lib/data/recording.ts");
 const { sendTermsReminders } = require("../lib/data/consent-emails.ts");
 const { signManageToken, signManageAdminToken } = require("../lib/manage-token.ts");
 const { signWaitlistClaimToken } = require("../lib/waitlist-claim-token.ts");
+const { RECORDING_PURPOSE } = require("../lib/consent.ts");
 const { cleanConsentHtml } = require("../lib/consent-html.ts");
 const { addParagraph } = require("../lib/email-extras.ts");
 const { EMAIL_TYPES } = require("../lib/email-fields.ts");
@@ -21,7 +22,7 @@ const { __resetRateLimitsForTests } = require("../lib/rate-limit.ts");
 const zoom = { meetings: new Map(), calls: [], broken: false };
 const graphFetch = globalThis.fetch;
 const actor = { id: "tester", name: "Tess Tester" };
-const on = { termsRequired: true, terms: { title: "Participant Terms", bodyHtml: "<p>Be kind.</p>" }, recordingPermission: true, recordingPurpose: "Recordings are used to train coaches." };
+const on = { termsRequired: true, terms: { title: "Participant Terms", bodyHtml: "<p>Be kind.</p>" }, recordingPermission: true, recordingPurpose: RECORDING_PURPOSE };
 let owner, host, boss, off, teams, zoomed, privacyBefore;
 
 const setUp = (project, extra = {}) => consent.saveConsentSettings(project.id, { ...on, ...extra }, actor);
@@ -366,7 +367,7 @@ test("sessions already set to record are listed and only stopped when asked", as
 
 test("privacy notice: only the owner can publish, a draft is never shown, and gaps are refused", async () => {
   const draft = await consent.getPrivacyDraft();
-  assert.match(draft.bodyHtml, /DRAFT for approval.*Career Connections Limited/);
+  assert.match(draft.bodyHtml, /DRAFT for approval.*Career Connections Limited.*Recording is optional/);
   assert.equal(draft.contactEmail, "privacy@careerconnectionsltd.com");
   assert.equal(await consent.getPublishedPrivacy(), null);
   for (const who of [null, host, owner]) { signIn(who); assert.deepEqual(await savePrivacyNoticeAction(draft, true), { ok: false, reason: "unauthorized" }); }

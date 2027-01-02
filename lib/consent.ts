@@ -37,6 +37,9 @@ export type SessionConsent = {
   terms: "agreed" | "pending" | "not_asked" | null;
 };
 
+/** What the box says until a project writes its own. */
+export const RECORDING_PURPOSE = "Recordings are kept for our records and may be shared later if needed.";
+
 export const TERMS_PENDING = "Terms not agreed yet";
 export const ZOOM_STILL_ON = "Zoom is still set to record by itself. Please stop it when the session starts.";
 
