@@ -1,4 +1,7 @@
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import { countUpcomingBookings } from "@/lib/data/project-deletion";
+import { checkDefaults, hasDefaults, type DefaultsErrors, type SessionTypeDefaults } from "@/lib/session-type-defaults";
 import { recordAudit } from "@/lib/data/audit";
 import type { SessionTypeClassification } from "@prisma/client";
 
@@ -8,7 +11,28 @@ export type SessionTypeRecord = {
   description: string;
   classification: SessionTypeClassification;
   isActive: boolean;
+  /** What choosing this type fills in on the project form. Null when nothing is set. */
+  defaults: SessionTypeDefaults | null;
 };
+
+const TYPE_SELECT = { id: true, name: true, description: true, classification: true, isActive: true, defaults: true } as const;
+type TypeRow = Prisma.SessionTypeGetPayload<{ select: typeof TYPE_SELECT }>;
+
+/** Certifications deleted since are left out, and Feedback types never let participants choose. */
+function toRecord(row: TypeRow, certifications: Set<string>): SessionTypeRecord {
+  if (!row.defaults) return { ...row, defaults: null };
+  const { sessionTypeId: _id, updatedAt: _at, ...saved } = row.defaults;
+  const defaults: SessionTypeDefaults = {
+    ...saved,
+    certificationIds: saved.certificationIds.filter((id) => certifications.has(id)),
+    assignmentMode: row.classification === "FEEDBACK" && saved.assignmentMode === "PARTICIPANT_CHOICE" ? null : saved.assignmentMode,
+  };
+  return { ...row, defaults: hasDefaults(defaults) ? defaults : null };
+}
+
+async function certificationIds(): Promise<Set<string>> {
+  return new Set((await db.certification.findMany({ select: { id: true } })).map((c) => c.id));
+}
 
 export type ActorInfo = {
   actorId: string;
@@ -26,27 +50,74 @@ export async function ensureSeedSessionTypes(): Promise<void> {
     { id: "seed_session_coaching", name: "Coaching", description: "Coaching and mentoring session", classification: "STANDARD" as const },
   ];
   for (const s of seeds) {
-    await db.sessionType.upsert({
+    const saved = await db.sessionType.upsert({
       where: { id: s.id },
       create: { id: s.id, name: s.name, description: s.description, classification: s.classification, isActive: true },
-      update: { classification: s.classification },
+      update: {},
     });
+    if (saved.classification === s.classification) continue;
+    // Types made before Standard and Feedback existed all start as Standard, so
+    // they are put right here, unless someone chose the setting themselves.
+    const chosen = await db.auditLog.findFirst({
+      where: {
+        entityType: "SessionType", entityId: s.id, action: "session_type_updated",
+        afterState: { path: ["classification"], equals: saved.classification },
+      },
+      select: { id: true },
+    });
+    if (!chosen) await db.sessionType.update({ where: { id: s.id }, data: { classification: s.classification } });
   }
 }
 
 export async function listSessionTypes(): Promise<SessionTypeRecord[]> {
-  return db.sessionType.findMany({
-    where: { isActive: true },
-    orderBy: { name: "asc" },
-    select: { id: true, name: true, description: true, classification: true, isActive: true },
-  });
+  return (await listAllSessionTypes()).filter((t) => t.isActive);
 }
 
 export async function listAllSessionTypes(): Promise<SessionTypeRecord[]> {
-  return db.sessionType.findMany({
-    orderBy: { name: "asc" },
-    select: { id: true, name: true, description: true, classification: true, isActive: true },
-  });
+  const [rows, certifications] = await Promise.all([
+    db.sessionType.findMany({ orderBy: { name: "asc" }, select: TYPE_SELECT }),
+    certificationIds(),
+  ]);
+  return rows.map((row) => toRecord(row, certifications));
+}
+
+/** What changing a type between Standard and Feedback reaches: projects using it, and sessions still to come. */
+export async function sessionTypeUse(id: string): Promise<{ projects: number; sessions: number }> {
+  const [projects, booked] = await Promise.all([
+    db.project.count({ where: { defaultSessionTypeId: id, deletedAt: null } }),
+    db.project.findMany({
+      where: {
+        deletedAt: null,
+        bookings: { some: { status: "confirmed", OR: [{ sessionTypeId: id }, { sessionTypeId: null, project: { defaultSessionTypeId: id } }] } },
+      },
+      select: { id: true, timezone: true, durationMinutes: true, defaultSessionTypeId: true },
+    }),
+  ]);
+  const counts = await Promise.all(booked.map((p) =>
+    countUpcomingBookings(db, p, { OR: [{ sessionTypeId: id }, ...(p.defaultSessionTypeId === id ? [{ sessionTypeId: null }] : [])] })));
+  return { projects, sessions: counts.reduce((a, b) => a + b, 0) };
+}
+
+/** Saves a type's default settings, or clears them when nothing is set. Projects that exist never change. */
+export async function saveSessionTypeDefaults(id: string, input: unknown, actor: ActorInfo):
+  Promise<{ ok: true; defaults: SessionTypeDefaults | null } | { ok: false; reason: "not_found" | "check"; errors?: DefaultsErrors }> {
+  const row = await db.sessionType.findUnique({ where: { id }, select: TYPE_SELECT });
+  if (!row || !row.isActive) return { ok: false, reason: "not_found" };
+  const checked = checkDefaults(input, row.classification);
+  if (!checked.ok) return { ok: false, reason: "check", errors: checked.errors };
+  const certifications = await certificationIds();
+  const before = toRecord(row, certifications).defaults;
+  const value = { ...checked.value, certificationIds: checked.value.certificationIds.filter((c) => certifications.has(c)) };
+  const defaults = hasDefaults(value) ? value : null;
+  if (defaults) await db.sessionTypeDefaults.upsert({ where: { sessionTypeId: id }, create: { sessionTypeId: id, ...defaults }, update: defaults });
+  else await db.sessionTypeDefaults.deleteMany({ where: { sessionTypeId: id } });
+  if (JSON.stringify(before) !== JSON.stringify(defaults)) {
+    await recordAudit({
+      action: "session_type_updated", actorType: "admin", actorId: actor.actorId, actorLabel: actor.actorLabel,
+      entityType: "SessionType", entityId: id, beforeState: { defaults: before }, afterState: { defaults },
+    });
+  }
+  return { ok: true, defaults };
 }
 
 export async function createSessionType(
@@ -57,7 +128,7 @@ export async function createSessionType(
   const classification = input.classification ?? "STANDARD";
   const sessionType = await db.sessionType.create({
     data: { name, description, classification, isActive: true },
-    select: { id: true, name: true, description: true, classification: true, isActive: true },
+    select: TYPE_SELECT,
   });
   if (input.actorId) {
     await recordAudit({
@@ -70,7 +141,7 @@ export async function createSessionType(
       afterState: { name, description, classification },
     });
   }
-  return sessionType;
+  return toRecord(sessionType, new Set());
 }
 
 export async function updateSessionType(
@@ -89,7 +160,7 @@ export async function updateSessionType(
   const sessionType = await db.sessionType.update({
     where: { id },
     data: { name, description, classification },
-    select: { id: true, name: true, description: true, classification: true, isActive: true },
+    select: TYPE_SELECT,
   });
   if (input.actorId) {
     await recordAudit({
@@ -103,7 +174,7 @@ export async function updateSessionType(
       afterState: { name, description, classification },
     });
   }
-  return sessionType;
+  return toRecord(sessionType, await certificationIds());
 }
 
 /**

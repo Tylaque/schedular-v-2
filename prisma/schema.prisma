@@ -171,6 +171,30 @@ model SessionType {
 
   projects Project[]
   bookings Booking[]
+  defaults SessionTypeDefaults?
+}
+
+/// What choosing a session type fills in on the project form. Empty means "not
+/// set". Values are copied into a project when it is saved and never linked to
+/// it, so changing these can't change a project that exists.
+model SessionTypeDefaults {
+  sessionTypeId       String                     @id
+  sessionType         SessionType                @relation(fields: [sessionTypeId], references: [id], onDelete: Cascade)
+  durationMinutes     Int?
+  dailyStart          String?
+  dailyEnd            String?
+  includeWeekends     Boolean?
+  bufferMinutes       Int?
+  minNoticeHours      Int?
+  sessionCapacity     Int?
+  assignmentMode      AssignmentMode?
+  certificationIds    String[]
+  meetingPlatform     MeetingPlatformPreference?
+  reminderHours       Float[]
+  // Consent can only be turned on. The wording is always written in the project.
+  termsRequired       Boolean                    @default(false)
+  recordingPermission Boolean                    @default(false)
+  updatedAt           DateTime                   @updatedAt
 }
 
 model Certification {

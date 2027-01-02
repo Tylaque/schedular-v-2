@@ -29,6 +29,9 @@ export type Project = {
   status: "draft" | "active" | "paused" | "closed" | "archived";
   branding: { logoInitial: string; primaryColor: string; senderName: string };
   logo?: LogoInfo | null;
+  defaultSessionTypeName?: string | null;
+  /** The default type is a Feedback one. */
+  hidesInterviewer?: boolean;
   availabilityPeriodDays: number;
   ownerId: string | null;
   meetingPlatformPreference: "zoom" | "teams" | "auto";

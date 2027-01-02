@@ -15,6 +15,8 @@ import { LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
 import AdminCertificationsEditor from "@/components/AdminCertificationsEditor";
 import ConsentSection, { consentErrors, initialConsent, type ConsentErrors } from "@/components/ConsentSection";
 import type { ConsentSettings } from "@/lib/data/consent";
+import ChoiceDialog from "@/components/shared/ChoiceDialog";
+import { compareWithType, fillNewProject, hasDefaults, type FillableSettings, type SessionTypeDefaults, type SettingKey, type SettingText } from "@/lib/session-type-defaults";
 
 const STATUS_OPTIONS: {
   value: "draft" | "active" | "paused" | "closed" | "archived";
@@ -73,6 +75,14 @@ function futureDateString(days: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function SettingList({ items }: { items: SettingText[] }) {
+  return (
+    <ul className="mt-1 space-y-0.5">
+      {items.map((s) => <li key={s.key}>{s.label}: <span className="font-medium">{s.value}</span></li>)}
+    </ul>
+  );
+}
+
 export default function ProjectForm({
   mode,
   initialProject,
@@ -91,7 +101,7 @@ export default function ProjectForm({
   certifications?: { id: string; name: string; description: string }[];
   initialRequirements?: string[];
   certificationsByAdmin?: Record<string, string[]>;
-  sessionTypes?: { id: string; name: string; classification: "STANDARD" | "FEEDBACK" }[];
+  sessionTypes?: { id: string; name: string; classification: "STANDARD" | "FEEDBACK"; defaults: SessionTypeDefaults | null }[];
   upcomingSessions?: number;
   consentSettings?: ConsentSettings;
   privacyPublished?: boolean;
@@ -202,7 +212,61 @@ export default function ProjectForm({
     flaggedBookings: { bookingId: string; reason: string }[];
   } | null>(null);
 
-  const hidesInterviewer = sessionTypes.find((st) => st.id === data.defaultSessionTypeId)?.classification === "FEEDBACK";
+  // A project can still use a type that was deactivated since.
+  const types = initialProject?.defaultSessionTypeId && !sessionTypes.some((st) => st.id === initialProject.defaultSessionTypeId)
+    ? [...sessionTypes, {
+        id: initialProject.defaultSessionTypeId, name: `${initialProject.defaultSessionTypeName ?? "Current type"} (deactivated)`,
+        classification: initialProject.hidesInterviewer ? "FEEDBACK" as const : "STANDARD" as const, defaults: null,
+      }]
+    : sessionTypes;
+  const hidesInterviewer = types.find((st) => st.id === data.defaultSessionTypeId)?.classification === "FEEDBACK";
+  const anyTypeFillsIn = sessionTypes.some((st) => hasDefaults(st.defaults));
+
+  const settings: FillableSettings = {
+    durationMinutes: data.durationMinutes, dailyStart: data.dailyStart, dailyEnd: data.dailyEnd, includeWeekends: data.includeWeekends,
+    bufferMinutes: data.bufferMinutes, minNoticeHours: data.minNoticeHours, sessionCapacity: data.sessionCapacity,
+    assignmentMode: data.assignmentMode, certificationIds: requiredCertIds, meetingPlatformPreference: data.meetingPlatformPreference,
+    reminderSchedules: data.reminderSchedules, termsRequired: consent.termsRequired, recordingPermission: consent.recordingPermission,
+  };
+  // For a new project: how the form started, how it was last filled in, and what was changed by hand.
+  const [standard] = useState(settings);
+  const [filled, setFilled] = useState(settings);
+  const [byHand, setByHand] = useState<SettingKey[]>([]);
+  const [typeNote, setTypeNote] = useState<{ title: string; filledIn?: SettingText[]; kept?: SettingText[] } | null>(null);
+  const [typeChange, setTypeChange] = useState<({ id: string; name: string } & ReturnType<typeof compareWithType>) | null>(null);
+  const certificationName = (id: string) => certifications.find((c) => c.id === id)?.name ?? "a deleted certification";
+
+  function fillIn({ certificationIds, termsRequired, recordingPermission, ...rest }: FillableSettings) {
+    setData((prev) => ({ ...prev, ...rest }));
+    setRequiredCertIds(certificationIds);
+    setConsent((prev) => ({ ...prev, termsRequired, recordingPermission }));
+    setErrors({});
+    setConsentProblems({});
+  }
+
+  function setType(id: string, note: typeof typeNote) {
+    update("defaultSessionTypeId", id);
+    setTypeNote(note);
+  }
+
+  function chooseType(id: string) {
+    const type = types.find((st) => st.id === id);
+    if (isEdit) {
+      // An existing project's settings are only changed after asking.
+      const result = compareWithType(settings, type?.defaults, certificationName);
+      if (type && result.changes.length > 0) setTypeChange({ id, name: type.name, ...result });
+      else setType(id, null);
+      return;
+    }
+    const result = fillNewProject({ current: settings, filled, standard, byHand, defaults: type?.defaults, name: certificationName });
+    fillIn(result.next);
+    setFilled(result.next);
+    setByHand(result.byHand);
+    const { filledIn, kept } = result;
+    setType(id, filledIn.length > 0 ? { title: `Filled in from ${type?.name}:`, filledIn, kept }
+      : kept.length > 0 ? { title: `Nothing was filled in from ${type?.name}.`, kept }
+      : typeNote?.filledIn ? { title: "The settings filled in by the last type were taken out again." } : null);
+  }
 
   function update<K extends keyof FormData>(key: K, value: FormData[K]) {
     setData((prev) => ({ ...prev, [key]: value }));
@@ -343,7 +407,7 @@ export default function ProjectForm({
         }
       } else {
         const result = await createProjectAction(formPayload);
-        if (result && !result.ok) setSaveError(result.reason);
+        if (result && !result.ok) setSaveError(result.reason === "unauthorized" ? "You do not have permission to create projects. Nothing was saved." : result.reason);
       }
     } catch {
       setSaveError("Failed to save project. Please try again.");
@@ -440,6 +504,90 @@ export default function ProjectForm({
           </div>
         </div>
       </div>
+
+      {/* Session type */}
+      <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">
+        <h2 id="session-type-label" className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">Session type</h2>
+        <p id="session-type-hint" className="text-xs text-gray-500 mb-4 dark:text-gray-400">
+          Used for bookings that don&apos;t specify one.{anyTypeFillsIn && " Some types also fill in the settings below."} Choose &ldquo;None&rdquo; if this project doesn&apos;t use session types.
+        </p>
+        <select
+          aria-labelledby="session-type-label"
+          aria-describedby="session-type-hint"
+          value={data.defaultSessionTypeId}
+          onChange={(e) => chooseType(e.target.value)}
+          className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white sm:w-auto sm:min-w-[200px] dark:border-gray-600 dark:bg-gray-800"
+        >
+          <option value="">None (no default type)</option>
+          {types.map((st) => (
+            <option key={st.id} value={st.id}>{st.name}</option>
+          ))}
+        </select>
+        {hidesInterviewer && (
+          <p role="status" className="text-xs text-gray-700 mt-3 dark:text-gray-200">
+            {data.assignmentMode === "PARTICIPANT_CHOICE"
+              ? "With this type, participants don't see the interviewer's name. They can't choose one either, so one is assigned automatically."
+              : "With this type, participants don't see the interviewer's name."}
+          </p>
+        )}
+        <div role="status">
+          {typeNote && (
+            <div className="mt-4 rounded-lg border border-brand-100 bg-brand-50 p-3 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+              <p className="font-medium text-gray-900 dark:text-gray-50">{typeNote.title}</p>
+              {typeNote.filledIn && <SettingList items={typeNote.filledIn} />}
+              {!!typeNote.kept?.length && (
+                <>
+                  <p className="mt-2 font-medium text-gray-900 dark:text-gray-50">Kept as you set them:</p>
+                  <SettingList items={typeNote.kept} />
+                </>
+              )}
+              {typeNote.filledIn && (
+                <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">
+                  You can change any of these below. Nothing is saved until you save the project.
+                  {consent.termsRequired && !consent.terms.bodyHtml && (
+                    <> Terms are now on, so <a href="#consent" className="font-semibold underline">write them in Consent</a> before saving.</>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {typeChange && (
+        <ChoiceDialog
+          title={`Use the default settings for ${typeChange.name}?`}
+          onDismiss={() => setTypeChange(null)}
+          choices={[
+            { label: "Keep current settings", onChoose: () => { setTypeChange(null); setType(typeChange.id, { title: "Your settings were kept." }); } },
+            { label: "Use these settings", primary: true, onChoose: () => {
+              setTypeChange(null);
+              fillIn(typeChange.next);
+              setType(typeChange.id, { title: `Filled in from ${typeChange.name}:`, filledIn: typeChange.changes.map((c) => ({ ...c, value: c.to })) });
+            } },
+          ]}
+        >
+          <p>This would change:</p>
+          <ul className="max-h-[40vh] space-y-2 overflow-y-auto">
+            {typeChange.changes.map((c) => (
+              <li key={c.key}>
+                <span className="font-medium text-gray-900 dark:text-gray-50">{c.label}</span>
+                <span className="block"><span className="sr-only">from </span>{c.from} <span aria-hidden="true">→</span><span className="sr-only">to</span> <strong className="font-semibold text-gray-900 dark:text-gray-50">{c.to}</strong></span>
+              </li>
+            ))}
+          </ul>
+          {upcomingSessions > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
+              <p className="font-semibold">{upcomingSessions === 1 ? "1 session is already booked. It isn't moved or cancelled." : `${upcomingSessions} sessions are already booked. None are moved or cancelled.`}</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {typeChange.changes.some((c) => c.key === "reminders") && <li>Their reminders will follow the new times.</li>}
+                {typeChange.changes.some((c) => c.key === "duration") && <li>Booking pages will show the new duration. Calendar invites already sent keep the old one.</li>}
+                {typeChange.next.durationMinutes < data.durationMinutes && <li>Someone could book a new, shorter session over the end of one of these.</li>}
+              </ul>
+            </div>
+          )}
+        </ChoiceDialog>
+      )}
 
       {/* Scheduling rules */}
       <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">
@@ -681,7 +829,7 @@ export default function ProjectForm({
                   updated[idx] = { ...updated[idx], label: e.target.value };
                   update("reminderSchedules", updated);
                 }}
-                className="flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
+                className="min-w-0 flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
                 placeholder="Label (e.g. 3 Days Before)"
                 maxLength={100}
               />
@@ -786,31 +934,6 @@ export default function ProjectForm({
             </button>
           ))}
         </div>
-      </div>
-
-      {/* Default session type */}
-      <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">
-        <h2 className="text-sm font-bold text-gray-900 mb-1 dark:text-gray-50">Default session type</h2>
-        <p className="text-xs text-gray-500 mb-4 dark:text-gray-400">
-          The session type assigned to bookings that don&apos;t specify one. Choose &ldquo;None&rdquo; if this project doesn&apos;t use session types.
-        </p>
-        <select
-          value={data.defaultSessionTypeId}
-          onChange={(e) => update("defaultSessionTypeId", e.target.value)}
-          className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white dark:border-gray-600 dark:bg-gray-800 min-w-[200px]"
-        >
-          <option value="">None (no default type)</option>
-          {sessionTypes?.map((st) => (
-            <option key={st.id} value={st.id}>{st.name}</option>
-          ))}
-        </select>
-        {hidesInterviewer && (
-          <p role="status" className="text-xs text-gray-700 mt-3 dark:text-gray-200">
-            {data.assignmentMode === "PARTICIPANT_CHOICE"
-              ? "With this type, participants don't see the interviewer's name. They can't choose one either, so one is assigned automatically."
-              : "With this type, participants don't see the interviewer's name."}
-          </p>
-        )}
       </div>
 
       {/* Required certifications */}
@@ -1087,14 +1210,14 @@ function InviteAssociateForm({
     <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
       <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3 dark:text-gray-400">Invite a new associate</h3>
       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <input
             type="text"
             placeholder="Name"
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
+            className="min-w-0 sm:flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
           />
           <input
             type="email"
@@ -1102,7 +1225,7 @@ function InviteAssociateForm({
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
+            className="min-w-0 sm:flex-1 text-sm border border-gray-300 rounded-lg px-3 py-2 dark:border-gray-600"
           />
           {canInviteSuperAdmin && (
             <select
