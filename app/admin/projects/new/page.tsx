@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import ProjectForm from "@/components/ProjectForm";
+import { getPublishedPrivacy } from "@/lib/data/consent";
 import { auth } from "@/auth";
 import { listCertifications, getCertificationAssignments } from "@/lib/data/certifications";
 import { listSessionTypes } from "@/lib/data/session-types";
@@ -11,10 +12,11 @@ export default async function NewProjectPage() {
   const session = await auth();
   const currentUserRole = (session?.user as any)?.role;
 
-  const [certifications, assignments, sessionTypes] = await Promise.all([
+  const [certifications, assignments, sessionTypes, privacy] = await Promise.all([
     listCertifications(),
     getCertificationAssignments(),
     listSessionTypes(),
+    getPublishedPrivacy(),
   ]);
   const certificationsByAdmin: Record<string, string[]> = {};
   for (const a of assignments) {
@@ -36,6 +38,7 @@ export default async function NewProjectPage() {
           certifications={certifications}
           certificationsByAdmin={certificationsByAdmin}
           sessionTypes={sessionTypes}
+          privacyPublished={privacy !== null}
         />
     </div>
   );

@@ -17,7 +17,11 @@ const STATUS_ICON: Record<string, ReactNode> = {
   test: <Send className="w-4 h-4 text-gray-400 dark:text-gray-500" />,
 };
 
-const CATEGORY_LABEL = new Map(ALL_CATEGORIES.map((c) => [c.value, c.label]));
+const CATEGORY_LABEL = new Map([
+  ...ALL_CATEGORIES.map((c): [string, string] => [c.value, c.label]),
+  ["terms_reminder", "Terms Reminder"],
+  ["recording_withdrawn", "Recording Permission Withdrawn"],
+]);
 
 export type NotificationLogItem = {
   id: string;

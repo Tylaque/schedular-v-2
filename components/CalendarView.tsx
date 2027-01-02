@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { ChevronLeft, ChevronRight, Search, Loader2, CalendarX2 } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Search, Loader2, CalendarX2 } from "lucide-react";
 import { cancelBookingAction } from "@/lib/actions";
 import { PlatformChip } from "@/components/shared/PlatformChip";
 import type { PlatformKey } from "@/components/shared/PlatformChip";
@@ -15,6 +15,8 @@ import {
   cardTitleStyle,
 } from "@/lib/design-tokens";
 import { formatClock } from "@/lib/timezone";
+import SessionConsentChips from "@/components/SessionConsentChips";
+import { TERMS_PENDING, type SessionConsent } from "@/lib/consent";
 
 type CalendarEvent = {
   id: string;
@@ -29,6 +31,7 @@ type CalendarEvent = {
   adminName: string;
   /** The project's timezone, such as "Nairobi time (GMT+3)". */
   zone: string;
+  consent?: SessionConsent;
 };
 
 type ViewMode = "day" | "week" | "month";
@@ -120,13 +123,16 @@ function CancelBookingButton({ bookingId }: { bookingId: string }) {
 }
 
 function EventChip({ ev }: { ev: CalendarEvent }) {
+  const upcoming = ev.displayStatus === "confirmed" || ev.displayStatus === "awaiting_completion";
+  const termsPending = upcoming && ev.consent?.terms === "pending";
+  const notes = [upcoming && ev.consent && !ev.consent.canRecord && "Do not record", termsPending && TERMS_PENDING].filter(Boolean);
   const platformColor = ev.meetingPlatform
     ? designTokens.color.platform[ev.meetingPlatform]
     : designTokens.color.platform.off;
   return (
     <span
       className="dt-chip dt-text-secondary"
-      title={`${formatClock(ev.time)}, ${ev.zone} · ${ev.projectName} · ${ev.participantName}`}
+      title={`${formatClock(ev.time)}, ${ev.zone} · ${[ev.projectName, ev.participantName, ...notes].join(" · ")}`}
       style={{
         display: "flex",
         alignItems: "center",
@@ -151,6 +157,7 @@ function EventChip({ ev }: { ev: CalendarEvent }) {
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {formatClock(ev.time)} {ev.projectName}
       </span>
+      {termsPending && <AlertTriangle role="img" aria-label={TERMS_PENDING} className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />}
     </span>
   );
 }
@@ -422,6 +429,7 @@ export default function CalendarView({
                   <div className="dt-text-muted" style={{ fontSize: designTokens.type.caption.size, marginTop: 2 }}>
                     {ev.zone} · {ev.adminName} · {ev.participantName}
                   </div>
+                  {ev.consent && <div className="mt-2 empty:hidden"><SessionConsentChips consent={ev.consent} status={ev.displayStatus} /></div>}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: designTokens.spacing.chipGap, flexShrink: 0 }}>
                   {ev.meetingPlatform && (

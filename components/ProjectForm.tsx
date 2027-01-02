@@ -11,6 +11,8 @@ import TimezonePicker from "@/components/TimezonePicker";
 import { isValidTimeZone, timezoneLockedMessage, TIMEZONE_ERROR } from "@/lib/timezone";
 import { LOGO_INITIALS_MAX, logoInitialsError } from "@/lib/logo-initials";
 import AdminCertificationsEditor from "@/components/AdminCertificationsEditor";
+import ConsentSection, { consentErrors, initialConsent, type ConsentErrors } from "@/components/ConsentSection";
+import type { ConsentSettings } from "@/lib/data/consent";
 
 const STATUS_OPTIONS: {
   value: "draft" | "active" | "paused" | "closed" | "archived";
@@ -78,6 +80,8 @@ export default function ProjectForm({
   certificationsByAdmin = {},
   sessionTypes = [],
   upcomingSessions = 0,
+  consentSettings,
+  privacyPublished = false,
 }: {
   mode: "create" | "edit";
   initialProject?: Project;
@@ -87,6 +91,8 @@ export default function ProjectForm({
   certificationsByAdmin?: Record<string, string[]>;
   sessionTypes?: { id: string; name: string; classification: "STANDARD" | "FEEDBACK" }[];
   upcomingSessions?: number;
+  consentSettings?: ConsentSettings;
+  privacyPublished?: boolean;
 }) {
   const router = useRouter();
   const isEdit = mode === "edit";
@@ -183,6 +189,8 @@ export default function ProjectForm({
 
   const [data, setData] = useState<FormData>(buildInitialData);
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [consent, setConsent] = useState(() => initialConsent(consentSettings));
+  const [consentProblems, setConsentProblems] = useState<ConsentErrors>({});
   const [saveError, setSaveError] = useState("");
   const [offboardingSummary, setOffboardingSummary] = useState<{
     reassigned: number;
@@ -259,7 +267,11 @@ export default function ProjectForm({
   async function handleSave() {
     const errs = validate();
     setErrors(errs);
-    if (Object.keys(errs).length > 0) return;
+    const consentErrs = consentErrors(consent);
+    setConsentProblems(consentErrs);
+    const [consentErr] = Object.values(consentErrs);
+    if (consentErr) setSaveError(`Please check the Consent section. ${consentErr}`);
+    if (Object.keys(errs).length > 0 || consentErr) return;
 
     const branding = {
       logoInitial: logoInitials,
@@ -294,6 +306,12 @@ export default function ProjectForm({
       assignmentMode: data.assignmentMode,
       defaultSessionTypeId: data.defaultSessionTypeId || null,
       reminderSchedules: data.reminderSchedules,
+      consent: {
+        termsRequired: consent.termsRequired,
+        terms: consent.termsRequired ? consent.terms : undefined,
+        recordingPermission: consent.recordingPermission,
+        recordingPurpose: consent.recordingPermission ? consent.recordingPurpose : undefined,
+      },
     };
 
     try {
@@ -721,6 +739,15 @@ export default function ProjectForm({
           ))}
         </div>
       </div>
+
+      <ConsentSection
+        value={consent}
+        onChange={(next) => { setConsent(next); setConsentProblems({}); setSaveError(""); }}
+        saved={consentSettings}
+        errors={consentProblems}
+        privacyPublished={privacyPublished}
+        isOwner={currentUserRole === "org_owner"}
+      />
 
       {/* How interviewers are chosen */}
       <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm dark:bg-gray-900 dark:border-gray-700">

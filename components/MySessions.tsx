@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Clock } from "lucide-react";
 import { markBookingCompletedAction } from "@/lib/actions";
+import SessionConsentChips from "@/components/SessionConsentChips";
+import type { SessionConsent } from "@/lib/consent";
 
 type SessionRow = {
   id: string;
@@ -12,6 +14,7 @@ type SessionRow = {
   displayStatus: string;
   projectName: string;
   participantName: string;
+  consent?: SessionConsent;
 };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -115,6 +118,7 @@ export default function MySessions({ sessions }: { sessions: SessionRow[] }) {
                   </button>
                 )}
               </div>
+              {s.consent && <div className="w-full empty:hidden"><SessionConsentChips consent={s.consent} status={s.displayStatus} /></div>}
             </div>
           ))}
         </div>

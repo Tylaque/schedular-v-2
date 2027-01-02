@@ -3,6 +3,10 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
+import { PrivacyContact } from "@/components/ConsentFields";
+import { getPublishedPrivacy } from "@/lib/data/consent";
+
+export const dynamic = "force-dynamic"; // shows the privacy notice as soon as it's published
 
 const DOCS: Record<string, string> = {
   "privacy-notice": "Privacy Notice",
@@ -12,10 +16,6 @@ const DOCS: Record<string, string> = {
   "data-processing-addendum": "Data Processing Addendum",
 };
 
-export function generateStaticParams() {
-  return Object.keys(DOCS).map((doc) => ({ doc }));
-}
-
 export async function generateMetadata({
   params,
 }: {
@@ -24,6 +24,7 @@ export async function generateMetadata({
   const { doc } = await params;
   const title = DOCS[doc];
   if (!title) return { title: "Not found" };
+  if (doc === "privacy-notice" && (await getPublishedPrivacy())) return { title };
   return {
     title: `${title} — Eureka`,
     description: `${title} — draft, not legal advice`,
@@ -38,6 +39,7 @@ export default async function LegalDocPage({
   const { doc } = await params;
   const title = DOCS[doc];
   if (!title) notFound();
+  const published = doc === "privacy-notice" ? await getPublishedPrivacy() : null;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
@@ -74,6 +76,12 @@ export default async function LegalDocPage({
           {title}
         </h1>
 
+        {published ? (
+          <div className="mt-6 text-gray-700 dark:text-gray-200">
+            <div className="consent-text" dangerouslySetInnerHTML={{ __html: published.bodyHtml }} />
+            <PrivacyContact email={published.contactEmail} />
+          </div>
+        ) : (<>
         <div className="mt-6 border border-amber-300 bg-amber-50 dark:border-amber-400/40 dark:bg-amber-400/10 rounded-lg px-4 py-3">
           <p className="text-sm font-semibold text-amber-900 dark:text-amber-300">
             DRAFT — NOT LEGAL ADVICE
@@ -87,6 +95,7 @@ export default async function LegalDocPage({
           Content forthcoming. Until this page is replaced with a reviewed document, treat
           Eureka as having no published {title.toLowerCase()}.
         </p>
+        </>)}
       </main>
     </div>
   );

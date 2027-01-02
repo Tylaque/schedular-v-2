@@ -9,6 +9,7 @@ import { listSessionTypes } from "@/lib/data/session-types";
 import { countUpcomingBookings } from "@/lib/data/project-deletion";
 import { db } from "@/lib/db";
 import ProjectForm from "@/components/ProjectForm";
+import { getConsentSettings, getPublishedPrivacy } from "@/lib/data/consent";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +28,14 @@ export default async function EditProjectPage({
   const user = { id: session.user.id, role: (session.user as any).role as "admin" | "super_admin" | "org_owner" };
   if (!canManageProject(user, project)) return notFound();
 
-  const [certifications, requirements, assignments, sessionTypes, upcomingSessions] = await Promise.all([
+  const [certifications, requirements, assignments, sessionTypes, upcomingSessions, consentSettings, privacy] = await Promise.all([
     listCertifications(),
     getProjectCertificationRequirements(project.id),
     getCertificationAssignments(),
     listSessionTypes(),
     countUpcomingBookings(db, project),
+    getConsentSettings(project.id),
+    getPublishedPrivacy(),
   ]);
   const certificationsByAdmin: Record<string, string[]> = {};
   for (const a of assignments) {
@@ -65,6 +68,8 @@ export default async function EditProjectPage({
           certificationsByAdmin={certificationsByAdmin}
           sessionTypes={sessionTypes}
           upcomingSessions={upcomingSessions}
+          consentSettings={consentSettings}
+          privacyPublished={privacy !== null}
         />
     </div>
   );

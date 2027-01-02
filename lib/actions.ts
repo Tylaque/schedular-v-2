@@ -43,7 +43,10 @@ import { reassignBookingAdmin } from "@/lib/data/bookings";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { recordAudit } from "@/lib/data/audit";
 import { isValidParticipant, nameHasAddress } from "@/lib/participant-name";
-import { isTeamMember, networkLimitReached } from "@/lib/public-limit";
+import { answeringFor, isTeamMember, networkLimitReached } from "@/lib/public-limit";
+import { consentSettingsProblem, saveConsentSettings, savePrivacy } from "@/lib/data/consent";
+import { stopSessionsStillRecording, syncAllRecording } from "@/lib/data/recording";
+import type { ConsentAnswers, ConsentRefusal, ConsentSettingsInput, PrivacyInput } from "@/lib/consent";
 import {
   createCertification,
   updateCertification,
@@ -113,6 +116,7 @@ export async function createProjectAction(formData: {
   maxBookingsPerParticipant?: number | null;
   reminderSchedules?: ReminderScheduleInput[];
   defaultSessionTypeId?: string | null;
+  consent?: ConsentSettingsInput;
 }) {
   const actor = await activeActorForRoles(["org_owner", "super_admin"]);
   if (!actor) return;
@@ -122,9 +126,12 @@ export async function createProjectAction(formData: {
   const initialsError = logoInitialsError(formData.branding.logoInitial);
   if (initialsError) return { ok: false as const, reason: initialsError };
   if (!isValidTimeZone(formData.timezone)) return { ok: false as const, reason: TIMEZONE_ERROR };
+  const consentProblem = formData.consent && consentSettingsProblem(formData.consent);
+  if (consentProblem) return { ok: false as const, reason: consentProblem };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId ?? actor.id : actor.id;
   const created = await dataCreateProject({ ...formData, ownerId: effectiveOwnerId });
+  if (formData.consent) await saveConsentSettings(created.id, formData.consent, await namedActor(actor));
   if (formData.certificationIds && formData.certificationIds.length > 0) {
     await setProjectCertificationRequirements({
       projectId: created.id,
@@ -142,6 +149,27 @@ export async function createProjectAction(formData: {
   redirect("/admin/projects");
 }
 
+async function namedActor(actor: AuthorizationActor): Promise<{ id: string; name: string }> {
+  const admin = await db.admin.findUnique({ where: { id: actor.id }, select: { name: true } });
+  return { id: actor.id, name: admin?.name ?? actor.id };
+}
+
+/** Saves the organisation's privacy notice as a draft, or publishes it. */
+export async function savePrivacyNoticeAction(input: PrivacyInput, publish: boolean) {
+  const actor = await activeActorForRoles(["org_owner"]);
+  if (!actor) return { ok: false as const, reason: "unauthorized" };
+  return savePrivacy(input, publish === true, await namedActor(actor));
+}
+
+/** Switches off Zoom's automatic recording for upcoming sessions without everyone's permission. */
+export async function stopZoomRecordingsAction() {
+  const actor = await activeActorForRoles(["org_owner", "super_admin"]);
+  if (!actor) return { ok: false as const, reason: "unauthorized" };
+  const result = await stopSessionsStillRecording(actor.role === "org_owner" ? undefined : actor.id);
+  revalidatePath("/admin/zoom-pool");
+  return { ok: true as const, ...result };
+}
+
 function participantProblem(name: string, email: string): "check_details" | "name_has_address" | null {
   if (!isValidParticipant(name, email)) return "check_details";
   return nameHasAddress(name) ? "name_has_address" : null;
@@ -157,9 +185,10 @@ export async function confirmBookingAction(input: {
   adminId?: string;
   sessionTypeId?: string;
   participantTimezone?: string;
+  consent?: ConsentAnswers;
 }): Promise<
   | { ok: true; adminName: string | null; calendarInviteSent: boolean; meetingPlatform: string | null; zoomJoinUrl: string | null; teamsJoinUrl: string | null; meetingFallbackReason: string | null }
-  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" | "busy" }
+  | { ok: false; reason: "slot_full" | "no_admin_available" | "rate_limited" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "name_has_address" | "busy" | ConsentRefusal }
 > {
   if (!input.projectId) return { ok: false, reason: "project_unavailable" };
   const problem = participantProblem(input.participantName, input.participantEmail);
@@ -180,7 +209,11 @@ export async function confirmBookingAction(input: {
 
   if (await networkLimitReached("booking")) return { ok: false, reason: "rate_limited" };
 
-  const result = await createBooking(input, { noEmailLimit: await isTeamMember() });
+  const result = await createBooking(input, {
+    noEmailLimit: await isTeamMember(),
+    askedBy: await answeringFor(input.participantEmail),
+    source: input.participantId ? "personal_link" : "booking",
+  });
   if (result.ok) {
     if (input.participantId) {
       updateParticipantStatus(input.participantId, "booked").catch(() => {});
@@ -232,6 +265,7 @@ export async function updateProjectAction(
     lockRescheduleToOriginalAdmin?: boolean;
     reminderSchedules?: ReminderScheduleInput[];
     defaultSessionTypeId?: string | null;
+    consent?: ConsentSettingsInput;
   }
 ): Promise<{
   ok: true;
@@ -259,6 +293,8 @@ export async function updateProjectAction(
   if (formData.timezone !== project.timezone && !isValidTimeZone(formData.timezone)) {
     return { ok: false, reason: TIMEZONE_ERROR };
   }
+  const consentProblem = formData.consent && consentSettingsProblem(formData.consent);
+  if (consentProblem) return { ok: false, reason: consentProblem };
 
   const effectiveOwnerId = actor.role === "org_owner" ? formData.ownerId : actor.id;
   const wasActive = project.status === "active";
@@ -271,6 +307,12 @@ export async function updateProjectAction(
   }
   if (formData.reminderSchedules) {
     await upsertReminderSchedules(project.id, formData.reminderSchedules);
+  }
+  if (formData.consent) {
+    const { recordingSwitched } = await saveConsentSettings(project.id, formData.consent, await namedActor(actor));
+    if (recordingSwitched) {
+      syncAllRecording(project.id).catch((err) => console.error("Failed to update Zoom recording after a project change:", err));
+    }
   }
   revalidatePath("/admin/projects");
   revalidatePath(`/admin/projects/${slug}/edit`);
@@ -419,6 +461,7 @@ export async function joinWaitlistAction(input: {
   dateKey?: string;
   time?: string;
   timezone?: string;
+  consent?: ConsentAnswers;
 }) {
   if (!input.projectId || !input.email || !input.name) {
     throw new Error("Missing required fields");
@@ -428,18 +471,22 @@ export async function joinWaitlistAction(input: {
   if (problem) return { ok: false as const, reason: problem };
   if (await networkLimitReached("waitlist")) return { ok: false as const, reason: "rate_limited" as const };
 
-  const joined = await joinWaitlist(input);
+  const joined = await joinWaitlist(input, { askedBy: await answeringFor(input.email) });
   if (!joined.ok) return joined;
   revalidatePath(`/book/${input.projectId}`);
   return { ok: true as const };
 }
 
-export async function claimWaitlistOfferAction(entryId: string, token: string, timezone?: string) {
+export async function claimWaitlistOfferAction(entryId: string, token: string, timezone?: string, consent?: ConsentAnswers) {
   const verified = verifyWaitlistClaimToken(token, entryId);
   if (!verified) {
     return { ok: false as const, reason: "offer_expired" as const };
   }
-  const result = await claimWaitlistOffer(entryId, verified.expiresAtMs, timezone);
+  const entry = await db.waitlistEntry.findUnique({ where: { id: entryId }, select: { email: true } });
+  const result = await claimWaitlistOffer(entryId, verified.expiresAtMs, timezone, {
+    consent,
+    askedBy: entry ? await answeringFor(entry.email) : undefined,
+  });
   if (!result.ok) return result;
   revalidatePath("/admin/waitlist");
   return { ok: true as const }; // no more than the page needs: this names the interviewer

@@ -19,6 +19,9 @@ import { addParagraph, joinParagraph, renderDemoVisitorEmail } from "@/lib/email
 import { escapeHtml } from "@/lib/template-utils";
 import { isValidParticipant } from "@/lib/participant-name";
 import { inboxOf } from "@/lib/rate-limit";
+import { checkAnswers, saveRecords } from "@/lib/data/consent";
+import { bookingEmailNotes } from "@/lib/data/consent-emails";
+import type { ConsentAnswers, ConsentRefusal } from "@/lib/consent";
 import { Resend } from "resend";
 import { stripHtml } from "@/lib/html-to-text";
 import { getEmailFrom, getEmailReplyTo } from "@/lib/email-config";
@@ -205,6 +208,8 @@ async function sendNotification(
       baseCtx.has_meeting_link = "true";
     }
 
+    const notes = isDemo || category === "cancellation_notice" ? {} : await bookingEmailNotes(booking.id, category);
+
     type Recipient = { email: string; role: EmailAudience; timezone: string | null; adminLink?: boolean };
     const recipients: Recipient[] = [
       { email: booking.participantEmail, role: "participant", timezone: participantTimezone },
@@ -275,6 +280,8 @@ async function sendNotification(
         if (category === "reschedule_notice" && joinUrl && !rendered.bodyHtml.includes(escapeHtml(joinUrl))) {
           rendered.bodyHtml = addParagraph(rendered.bodyHtml, joinParagraph(joinUrl, meetingPlatformLabel), "above sign-off");
         }
+        const note = isParticipant ? notes.participant : notes.staff;
+        if (note) rendered.bodyHtml = addParagraph(rendered.bodyHtml, note, "above sign-off");
         const result = await resend.emails.send({
           from: getEmailFrom(),
           replyTo: getEmailReplyTo(),
@@ -548,7 +555,7 @@ type BookingOk = {
   sessionTypeId: string | null;
   sessionTypeName: string | null;
 };
-type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "busy" };
+type BookingErr = { ok: false; reason: "slot_full" | "no_admin_available" | "too_short_notice" | "admin_not_eligible" | "max_bookings_reached" | "project_unavailable" | "project_not_accepting" | "demo_limit_reached" | "email_limit_reached" | "check_details" | "busy" | ConsentRefusal };
 type BookingResult = BookingOk | BookingErr;
 
 function validZoneOrNull(zone: unknown): string | null {
@@ -564,9 +571,15 @@ export async function createBooking(input: {
   adminId?: string;
   sessionTypeId?: string;
   participantTimezone?: string | null;
-}, { noEmailLimit = false }: {
+  /** What they ticked. Checked against the wording that applies now. */
+  consent?: ConsentAnswers;
+}, { noEmailLimit = false, askedBy = "participant", source = "booking" }: {
   /** For the team, and for people taking up a waitlist offer. Never pass on a visitor's request here. */
   noEmailLimit?: boolean;
+  /** "team": someone from the team is booking for another person, who is asked by email instead. */
+  askedBy?: "participant" | "team";
+  /** How they got here. Anything but "booking" is a link only this person was sent. */
+  source?: "booking" | "personal_link" | "waitlist_claim";
 } = {}): Promise<BookingResult> {
   if (!isValidParticipant(input.participantName, input.participantEmail)) return { ok: false, reason: "check_details" };
   const recordCreated = (created: BookingOk, client?: Prisma.TransactionClient) =>
@@ -621,6 +634,11 @@ export async function createBooking(input: {
         if (!project) {
           return { ok: false as const, reason: "slot_full" as const };
         }
+
+        const consent = await checkAnswers(tx, {
+          projectId: input.projectId, email: input.participantEmail, answers: input.consent, askedBy, known: source !== "booking",
+        });
+        if ("refused" in consent) return { ok: false as const, reason: consent.refused };
 
         const isDemo = isDemoProjectId(input.projectId);
         if (isDemo) {
@@ -735,9 +753,13 @@ export async function createBooking(input: {
             sessionTypeId: sessionType?.id ?? null,
             sessionTypeName: sessionType?.name ?? null,
             participantTimezone: validZoneOrNull(input.participantTimezone),
+            ...consent.booking,
           },
           select: { id: true, adminId: true, dateKey: true, time: true },
         });
+        await saveRecords(tx, {
+          projectId: input.projectId, bookingId: booking.id, name: input.participantName, email: input.participantEmail, source,
+        }, consent.records);
 
         // The slot just filled (capacity reached): rescind any outstanding
         // waitlist offers for it so they can't be claimed after the fact.
@@ -950,7 +972,8 @@ export async function rescheduleBookingTime(
         select: {
           sessionTypeId: true, sessionTypeName: true, participantTimezone: true, calendarEventId: true,
           teamsMeetingId: true, teamsJoinUrl: true, teamsProvisionStatus: true,
-          meetingPlatform: true, zoomAccountId: true, zoomMeetingId: true,
+          meetingPlatform: true, zoomAccountId: true, zoomMeetingId: true, zoomAutoRecord: true,
+          termsVersion: true, termsPending: true, termsRemindedAt: true, recordingChoice: true,
         },
       });
 

@@ -2,7 +2,9 @@ import { Info } from "lucide-react";
 
 export default function ManageBookingResolved({
   status,
+  children,
 }: {
+  children?: React.ReactNode;
   status: "confirmed" | "cancelled" | "rescheduled" | "completed";
 }) {
   const message =
@@ -28,6 +30,7 @@ export default function ManageBookingResolved({
               </p>
             </div>
           </div>
+          {children}
         </div>
       </div>
     </div>

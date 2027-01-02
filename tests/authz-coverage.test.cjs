@@ -16,9 +16,9 @@ const actionFiles = {
     "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction", "reactivateSessionTypeAction",
     "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction", "syncZoomPoolAction",
     "getZoomPoolStatusAction", "updateNotificationPreferencesAction", "updateMyTimezoneAction", "getFilteredAvailabilityAction", "getManageLinkAction",
-    "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction",
+    "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction", "savePrivacyNoticeAction", "stopZoomRecordingsAction",
   ],
-  "app/manage/[bookingId]/actions.ts": ["requestManagePin", "verifyManagePin", "participantCancelAction", "participantRescheduleAction", "saveParticipantTimezoneAction"],
+  "app/manage/[bookingId]/actions.ts": ["requestManagePin", "verifyManagePin", "participantCancelAction", "participantRescheduleAction", "saveParticipantTimezoneAction", "agreeToTermsAction", "setRecordingPermissionAction"],
 };
 
 const publicActions = new Set([
@@ -32,6 +32,8 @@ const tokenActions = new Set([
   "app/manage/[bookingId]/actions.ts::verifyManagePin",
   "app/manage/[bookingId]/actions.ts::participantCancelAction",
   "app/manage/[bookingId]/actions.ts::saveParticipantTimezoneAction",
+  "app/manage/[bookingId]/actions.ts::agreeToTermsAction",
+  "app/manage/[bookingId]/actions.ts::setRecordingPermissionAction",
   "app/manage/[bookingId]/actions.ts::participantRescheduleAction",
 ]);
 const roleActions = new Set([
@@ -40,7 +42,7 @@ const roleActions = new Set([
   "setAdminCertificationsAction", "createSessionTypeAction", "updateSessionTypeAction", "deleteSessionTypeAction",
   "reactivateSessionTypeAction", "createZoomAccountAction", "setZoomAccountActiveAction", "deleteZoomAccountAction",
   "syncZoomPoolAction", "getZoomPoolStatusAction",
-  "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction",
+  "previewProjectDeletionAction", "deleteProjectAction", "restoreProjectAction", "savePrivacyNoticeAction", "stopZoomRecordingsAction",
 ]);
 const projectActions = new Set([
   "updateProjectAction", "saveTemplateAction", "cancelBookingAction", "markBookingCompletedAction",
@@ -144,7 +146,7 @@ test("matrix registry covers every use-server export and every route handler", (
     return [key, policy];
   }));
   assert.ok([...classes.values()].every((value) => ["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].includes(value)));
-  assert.equal(classes.size, 75);
+  assert.equal(classes.size, 79);
   const counts = Object.fromEntries(["STAFF", "ROLE-RESTRICTED", "PROJECT-SCOPED", "PUBLIC", "TOKEN-GUARDED"].map((kind) => [kind, [...classes.values()].filter((value) => value === kind).length]));
   console.log("RAW coverage inventory:", JSON.stringify({
     actionFiles: Object.keys(actionFiles).length,

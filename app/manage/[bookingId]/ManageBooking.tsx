@@ -46,6 +46,7 @@ export default function ManageBooking({
   canReschedule,
   showRescheduleBanner,
   lockedAdminHasNoSlots,
+  consent,
 }: {
   booking: Booking;
   manageToken: string;
@@ -60,6 +61,8 @@ export default function ManageBooking({
   canReschedule: boolean;
   showRescheduleBanner: boolean;
   lockedAdminHasNoSlots: boolean;
+  /** Their answers about the terms and recording, or what the coach should know. */
+  consent?: React.ReactNode;
 }) {
   const router = useRouter();
   const [cancelling, setCancelling] = useState(false);
@@ -209,6 +212,8 @@ export default function ManageBooking({
               </p>
             )}
           </div>
+
+          {consent}
 
           {inPast ? (
             <div className="bg-yellow-50 border border-yellow-200 dark:bg-yellow-900/40 dark:border-yellow-800 dark:text-yellow-300 rounded-lg p-3 text-sm text-yellow-800">

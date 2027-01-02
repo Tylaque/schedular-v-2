@@ -11,7 +11,8 @@ type FailureType =
   | "teams_failed_after_zoom_fallback"
   | "email_send_failed"
   | "meeting_delete_failed"
-  | "meeting_update_failed";
+  | "meeting_update_failed"
+  | "recording_not_stopped";
 
 const FAILURE_LABELS: Record<FailureType, string> = {
   teams_provision_failed: "Teams meeting creation failed",
@@ -20,6 +21,7 @@ const FAILURE_LABELS: Record<FailureType, string> = {
   email_send_failed: "Email notification send failed",
   meeting_delete_failed: "Meeting not removed",
   meeting_update_failed: "Calendar invite needs checking",
+  recording_not_stopped: "Zoom is still set to record",
 };
 
 function buildDedupKey(projectId: string, bookingId: string, failureType: FailureType): string {

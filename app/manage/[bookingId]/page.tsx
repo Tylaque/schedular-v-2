@@ -9,6 +9,9 @@ import ProjectUnavailable from "@/components/ProjectUnavailable";
 import ManageBooking from "./ManageBooking";
 import ManageBookingLocked from "./ManageBookingLocked";
 import ManageBookingResolved from "./ManageBookingResolved";
+import ManageConsent from "./ManageConsent";
+import SessionConsentChips from "@/components/SessionConsentChips";
+import { getConsentForm, getSessionConsent } from "@/lib/data/consent";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +51,8 @@ export default async function ManagePage({
       zoomJoinUrl: true,
       meetingFallbackReason: true,
       status: true,
+      termsPending: true,
+      recordingChoice: true,
       project: {
         select: {
           id: true, name: true, company: true, timezone: true,
@@ -80,14 +85,36 @@ export default async function ManagePage({
     if (booking.participantEmail.toLowerCase().trim() !== verified.email) return notFound();
   }
 
+  const { project } = booking;
+  const inPast = isSessionInPast(booking.dateKey, booking.time, project.timezone);
+
+  let consent: React.ReactNode = null;
+  if (booking.status !== "confirmed" && booking.status !== "completed") {
+    // Nothing left to answer.
+  } else if (verified.scope === "p") {
+    const form = await getConsentForm(project.id);
+    consent = (
+      <ManageConsent
+        bookingId={bookingId}
+        token={token!}
+        terms={booking.termsPending && booking.status === "confirmed" ? form.terms : null}
+        recording={form.recording}
+        choice={booking.recordingChoice}
+        past={inPast || booking.status === "completed"}
+        contact={form.privacy?.contactEmail ?? project.company}
+      />
+    );
+  } else {
+    const status = (await getSessionConsent([bookingId])).get(bookingId);
+    consent = status && <SessionConsentChips consent={status} status={booking.status} />;
+  }
+
   // A reschedule or cancel moves the booking out of "confirmed": the old
   // manage link must show a clear, accurate message — never a bare 404.
   if (booking.status !== "confirmed") {
-    return <ManageBookingResolved status={booking.status} />;
+    return <ManageBookingResolved status={booking.status}>{consent}</ManageBookingResolved>;
   }
 
-  const { project } = booking;
-  const inPast = isSessionInPast(booking.dateKey, booking.time, project.timezone);
   const hoursLeft = hoursUntilSession(booking.dateKey, booking.time, project.timezone);
   const windowOpen = !inPast && hoursLeft >= project.selfServiceWindowHours;
 
@@ -126,6 +153,7 @@ export default async function ManagePage({
       hoursLeft={hoursLeft}
       canReschedule={verified.scope === "a" || canParticipantReschedule(project)}
       showRescheduleBanner={rescheduled === "1"}
+      consent={consent}
       lockedAdminHasNoSlots={project.lockRescheduleToOriginalAdmin && Object.keys(availability).length === 0}
     />
   );

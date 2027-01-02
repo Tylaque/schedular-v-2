@@ -90,6 +90,8 @@ enum EmailCategory {
   reminder
   integration_failure
   verification_pin
+  terms_reminder
+  recording_withdrawn
 }
 
 enum EmailAudience {
@@ -115,6 +117,18 @@ enum NotificationStatus {
   sent
   failed
   test
+}
+
+enum ConsentTextKind {
+  terms
+  recording
+  privacy
+}
+
+enum ConsentChoice {
+  given
+  declined
+  withdrawn
 }
 
 model Admin {
@@ -268,6 +282,10 @@ model Project {
   assignmentMode            AssignmentMode @default(AUTO)
   defaultSessionTypeId      String?
   defaultSessionType        SessionType?   @relation(fields: [defaultSessionTypeId], references: [id], onDelete: SetNull)
+  termsRequired             Boolean        @default(false)
+  recordingPermission       Boolean        @default(false)
+  consentTexts              ConsentText[]
+  consentRecords            ConsentRecord[]
   deletedAt                 DateTime?
   deletedBy                 String?
   createdAt                 DateTime       @default(now())
@@ -395,6 +413,15 @@ model Booking {
   sessionTypeName       String?
   // For display only. dateKey and time are always in the project's timezone.
   participantTimezone   String?
+  // Terms: the version agreed to, or pending if this person still has to be asked.
+  termsVersion          Int?
+  termsPending          Boolean       @default(false)
+  termsRemindedAt       DateTime?
+  // Empty: they were never asked.
+  recordingChoice       ConsentChoice?
+  // What Zoom was last told. Empty: made before we asked, so it records by itself.
+  zoomAutoRecord        Boolean?
+  consentRecords        ConsentRecord[]
   createdAt             DateTime      @default(now())
 
   // No @@unique here — the old partial unique index (Booking_project_slot_confirmed_unique)
@@ -418,11 +445,59 @@ model WaitlistEntry {
   offeredAt        DateTime?
   expiresAt        DateTime?
   claimedBookingId String?
+  consentRecords   ConsentRecord[]
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
   @@index([projectId, status, createdAt])
   @@index([projectId, dateKey, time, status])
+}
+
+/// Every version of a project's terms and recording purpose, and of the privacy
+/// notice (which has no project). A version is never edited. The one exception is
+/// the privacy notice's draft: version 0, not published, never shown to anyone.
+model ConsentText {
+  id           String          @id @default(cuid())
+  project      Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId    String?
+  kind         ConsentTextKind
+  version      Int
+  /// The terms' name.
+  title        String          @default("")
+  /// What recordings are used for, or the privacy notice's one-line version.
+  summary      String          @default("")
+  bodyHtml     String          @default("")
+  contactEmail String?
+  savedBy      String?
+  publishedAt  DateTime?
+  createdAt    DateTime        @default(now())
+  records      ConsentRecord[]
+
+  @@unique([projectId, kind, version])
+}
+
+/// What people chose. Only ever added to, and not touched by the log clean-up.
+model ConsentRecord {
+  id               String         @id @default(cuid())
+  project          Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId        String?
+  booking          Booking?       @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  bookingId        String?
+  waitlistEntry    WaitlistEntry? @relation(fields: [waitlistEntryId], references: [id], onDelete: SetNull)
+  waitlistEntryId  String?
+  participantName  String
+  participantEmail String
+  text             ConsentText    @relation(fields: [textId], references: [id], onDelete: Restrict)
+  textId           String
+  purpose          ConsentTextKind
+  version          Int
+  choice           ConsentChoice
+  /// Where they answered: booking, personal_link, waitlist, waitlist_claim or booking_page.
+  source           String
+  createdAt        DateTime       @default(now())
+
+  @@index([projectId, participantEmail])
+  @@index([bookingId])
 }
 
 model VerificationPin {
@@ -504,6 +579,9 @@ enum AuditAction {
   session_type_deleted
   project_deleted
   project_restored
+  consent_wording_saved
+  privacy_notice_published
+  recording_permission_changed
 }
 
 model AuditLog {

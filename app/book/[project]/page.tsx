@@ -7,6 +7,8 @@ import { resolveBookingLink } from "@/lib/data/project-deletion";
 import { bookingPageProject, isTakingBookings } from "@/lib/project-booking";
 import ProjectUnavailable from "@/components/ProjectUnavailable";
 import BookingFlow from "@/components/BookingFlow";
+import { getConsentForm } from "@/lib/data/consent";
+import { teamEmail } from "@/lib/public-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -30,5 +32,7 @@ export default async function BookPage({
   const pageProject = bookingPageProject(project);
   const slotAdminMap = pageProject.choosesInterviewer ? await getSlotAdminMap(project.id, availability) : undefined;
 
-  return <BookingFlow project={pageProject} availability={availability} slotAdminMap={slotAdminMap} isDemo={isDemoProjectId(project.id)} />;
+  const consentForm = await getConsentForm(project.id, { teamEmail: await teamEmail() });
+
+  return <BookingFlow consentForm={consentForm} project={pageProject} availability={availability} slotAdminMap={slotAdminMap} isDemo={isDemoProjectId(project.id)} />;
 }

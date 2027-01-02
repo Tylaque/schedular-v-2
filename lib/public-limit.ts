@@ -1,4 +1,6 @@
 import { headers } from "next/headers";
+import { db } from "@/lib/db";
+import { sameEmail } from "@/lib/consent";
 import { requireActiveSession } from "@/lib/authz";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
@@ -8,6 +10,19 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
  */
 export async function isTeamMember(): Promise<boolean> {
   return (await requireActiveSession(() => null)) !== null;
+}
+
+/** The signed-in team member's email address, or null for everyone else. */
+export async function teamEmail(): Promise<string | null> {
+  const actor = await requireActiveSession(() => null);
+  if (!actor || !("id" in actor)) return null;
+  return (await db.admin.findUnique({ where: { id: actor.id }, select: { email: true } }))?.email ?? null;
+}
+
+/** Who is answering: a team member can only answer for themselves, never for someone else. */
+export async function answeringFor(email: string): Promise<"participant" | "team"> {
+  const own = await teamEmail();
+  return own !== null && !sameEmail(own, email) ? "team" : "participant";
 }
 
 /**

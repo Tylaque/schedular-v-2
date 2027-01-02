@@ -1,18 +1,23 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Clock, Check, CalendarDays, Loader2 } from "lucide-react";
 import { claimWaitlistOfferAction } from "@/lib/actions";
 import TimesShownIn from "@/components/TimesShownIn";
 import { toSlot } from "@/lib/slots";
 import { formatDay, ownZone } from "@/lib/timezone";
 import { NOT_TAKING_BOOKINGS } from "@/lib/project-booking";
+import { ConsentFields, PrivacyLine, useConsent } from "@/components/ConsentFields";
+import type { ConsentForm } from "@/lib/consent";
 
 export default function ClaimOffer({
   entry,
   claimToken,
+  consentForm,
 }: {
   claimToken: string;
+  consentForm: ConsentForm;
   entry: {
     id: string;
     name: string;
@@ -27,6 +32,8 @@ export default function ClaimOffer({
 }) {
   const [state, setState] = useState<"idle" | "claiming" | "claimed" | "expired" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  const router = useRouter();
+  const consent = useConsent(consentForm, entry.email);
   const [zone, setZone] = useState(ownZone(entry.timezone, entry.project.timezone));
   const slot = entry.dateKey && entry.time ? toSlot(entry.dateKey, entry.time, entry.project.timezone, zone) : null;
 
@@ -46,10 +53,15 @@ export default function ClaimOffer({
   }
 
   const handleClaim = async () => {
+    if (consent.incomplete()) return;
     setState("claiming");
-    const result = await claimWaitlistOfferAction(entry.id, claimToken, zone);
+    const result = await claimWaitlistOfferAction(entry.id, claimToken, zone, consent.answers());
     if (result.ok) {
       setState("claimed");
+    } else if (result.reason === "terms_required" || result.reason === "wording_changed") {
+      setState("idle"); // the offer is still theirs
+      consent.refuse(result.reason);
+      router.refresh();
     } else {
       setState("expired");
       setErrorMsg(result.reason === "offer_expired" ? "This offer has expired." : result.reason === "project_unavailable" ? "This project is no longer available." : result.reason === "project_not_accepting" ? `${NOT_TAKING_BOOKINGS}.` : result.reason === "busy" ? "Lots of people are booking right now. Please try again in a moment." : "This slot was just taken.");
@@ -104,6 +116,10 @@ export default function ClaimOffer({
           </p>
         </div>
 
+        <div className="mb-4 flex flex-col gap-3 empty:hidden">
+          <ConsentFields consent={consent} />
+          <PrivacyLine notice={consentForm.privacy} />
+        </div>
         <button
           onClick={handleClaim}
           disabled={state === "claiming"}

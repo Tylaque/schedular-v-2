@@ -31,6 +31,7 @@ import { unlinkedName } from "@/lib/participant-name";
 import { hidesInterviewer } from "@/lib/data/session-types";
 import { createZoomMeeting, deleteZoomMeeting, updateZoomMeetingTime, zoomPoolConfigured } from "@/lib/zoom/client";
 import { claimZoomAccountForBooking, bookingToUtcISO } from "@/lib/data/zoom";
+import { mayRecord, syncRecording } from "@/lib/data/recording";
 import { sessionFields } from "@/lib/session-email";
 import { ownZone } from "@/lib/timezone";
 import { log } from "@/lib/log";
@@ -328,6 +329,8 @@ async function markZoomFailed(
 export async function provisionMeeting(projectId: string, bookingId: string): Promise<void> {
   await createMeeting(projectId, bookingId);
   await settleMeeting(projectId, bookingId);
+  // They may have answered while it was being made, or joined a session that was being recorded.
+  await syncRecording(bookingId);
 }
 
 /**
@@ -399,7 +402,9 @@ async function createMeeting(projectId: string, bookingId: string): Promise<void
 
   if (claim.ok) {
     const start = bookingToUtcISO(booking.dateKey, booking.time, project.timezone);
+    const record = await mayRecord(booking.id);
     const created = await createZoomMeeting({
+      record,
       zoomUserId: claim.account.zoomUserId,
       topic: `Booking: ${unlinkedName(booking.participantName)}`,
       startTime: start,
@@ -413,6 +418,7 @@ async function createMeeting(projectId: string, bookingId: string): Promise<void
           zoomMeetingId: created.meeting.id,
           zoomJoinUrl: created.meeting.joinUrl,
           zoomProvisionStatus: "provisioned",
+          zoomAutoRecord: record,
           zoomErrorDetail: null,
           meetingFallbackReason: null,
         },
@@ -592,6 +598,7 @@ export async function updateMeeting(projectId: string, bookingId: string): Promi
         error: String(err),
       });
     }
+    await syncRecording(bookingId);
     return {};
   }
   if (booking.meetingPlatform !== "teams") return {};

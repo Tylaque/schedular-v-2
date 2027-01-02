@@ -126,6 +126,8 @@ export async function createZoomMeeting(
     topic: string;
     startTime: string; // ISO 8601 UTC
     durationMinutes: number;
+    /** Start a cloud recording by itself. Only with everyone's permission. */
+    record: boolean;
   },
   creds?: ZoomPoolCredentials,
   fetcher: ZoomHttpFetcher = defaultFetcher
@@ -147,7 +149,7 @@ export async function createZoomMeeting(
           host_video: true,
           participant_video: true,
           join_before_host: true,
-          auto_recording: "cloud",
+          auto_recording: input.record ? "cloud" : "none",
         },
       }),
       cache: "no-store",
@@ -198,4 +200,25 @@ export async function updateZoomMeetingTime(
     body: JSON.stringify({ start_time: startTime, duration: durationMinutes }),
     cache: "no-store",
   });
+}
+
+/** Turns automatic recording on or off for one meeting. Existing recordings aren't touched. */
+export async function setZoomAutoRecording(
+  meetingId: string,
+  record: boolean,
+  creds?: ZoomPoolCredentials,
+  fetcher: ZoomHttpFetcher = defaultFetcher
+): Promise<void> {
+  const token = await getZoomAccessToken(creds, fetcher);
+  const res = await fetcher(`${zoomBase()}/v2/meetings/${meetingId}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ settings: { auto_recording: record ? "cloud" : "none" } }),
+    cache: "no-store",
+  });
+  // A meeting that no longer exists can't record.
+  if (!res.ok && res.status !== 404) throw new Error(`Zoom update meeting HTTP ${res.status}`);
 }
